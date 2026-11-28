@@ -66,7 +66,22 @@ jobs:
           mkdir -p apk-output
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "Building signed release APK..."
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode --ignore-garbage > "$RUNNER_TEMP/release.keystore"
+            node -e '
+              const fs = require("fs");
+              const raw = (process.env.ANDROID_KEYSTORE_BASE64 || "").replace(/[^A-Za-z0-9+/=_-]/g, "").replace(/-/g, "+").replace(/_/g, "/");
+              const pad = raw.length % 4 ? "=".repeat(4 - (raw.length % 4)) : "";
+              const buf = Buffer.from(raw + pad, "base64");
+              if (buf.length < 100) {
+                console.error("Error: ANDROID_KEYSTORE_BASE64 decoded to only " + buf.length + " bytes. Please re-copy the base64 output of swiftship-release.keystore.");
+                process.exit(1);
+              }
+              fs.writeFileSync(process.env.RUNNER_TEMP + "/release.keystore", buf);
+              console.log("Decoded keystore size:", buf.length, "bytes");
+            '
+            if ! keytool -list -keystore "$RUNNER_TEMP/release.keystore" -storepass "$ANDROID_KEYSTORE_PASSWORD" >/dev/null 2>&1; then
+              echo "Error: Could not open release.keystore with ANDROID_KEYSTORE_PASSWORD. Please re-run: base64 -i ~/swiftship-keys/swiftship-release.keystore | tr -d '\n' | pbcopy and update the ANDROID_KEYSTORE_BASE64 secret."
+              exit 1
+            fi
             cd android
             chmod +x gradlew
             ./gradlew assembleRelease \

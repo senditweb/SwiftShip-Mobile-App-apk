@@ -1,5 +1,22 @@
 import React, { useMemo, useState } from 'react';
-import { Check, CheckCircle2, MapPin, Play, Plus, RefreshCw, ShieldCheck, Trash2, XCircle } from 'lucide-react';
+import axios from 'axios';
+import {
+  Activity,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Globe,
+  MapPin,
+  Play,
+  Plus,
+  RefreshCw,
+  ServerCrash,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  WifiOff,
+  XCircle,
+} from 'lucide-react';
 import {
   useBankDetails,
   useCreatePickupLocationMutation,
@@ -10,7 +27,7 @@ import {
   useSetDefaultPickupLocationMutation,
   useUpdateMerchantProfileMutation,
 } from '../hooks/useOrders';
-import { api, getApiErrorMessage } from '../lib/api';
+import { API_BASE_URL, api, getApiErrorMessage, isCapacitorNative } from '../lib/api';
 import { useAuth } from '../lib/auth-store';
 import {
   loadLocalBank,
@@ -823,13 +840,285 @@ interface ProbeResult {
   ok: boolean;
 }
 
+type HandshakeCategory = 'idle' | 'ok' | 'cors' | 'dns_network' | 'timeout' | 'server' | 'unknown';
+
+interface HandshakeDiagnostic {
+  category: HandshakeCategory;
+  title: string;
+  summary: string;
+  httpStatus?: number;
+  latencyMs: number;
+  transport: string;
+  rawError?: string;
+  responsePreview?: string;
+  checkedAt: string;
+  reachabilityStep: string;
+  corsStep: string;
+}
+
+function formatDiagnosticCategory(category: HandshakeCategory): {
+  label: string;
+  badgeClass: string;
+  borderClass: string;
+} {
+  switch (category) {
+    case 'ok':
+      return {
+        label: 'Handshake OK',
+        badgeClass: 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]',
+        borderClass: 'border-[#BBF7D0]',
+      };
+    case 'cors':
+      return {
+        label: 'CORS Blocked',
+        badgeClass: 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]',
+        borderClass: 'border-[#FDE68A]',
+      };
+    case 'dns_network':
+      return {
+        label: 'DNS / Network / TLS',
+        badgeClass: 'bg-[#FEE2E2] text-[#B91C1C] border-[#FECACA]',
+        borderClass: 'border-[#FECACA]',
+      };
+    case 'timeout':
+      return {
+        label: 'Timeout',
+        badgeClass: 'bg-[#FFEDD5] text-[#C2410C] border-[#FED7AA]',
+        borderClass: 'border-[#FED7AA]',
+      };
+    case 'server':
+      return {
+        label: 'Server Error',
+        badgeClass: 'bg-[#FEE2E2] text-[#B91C1C] border-[#FECACA]',
+        borderClass: 'border-[#FECACA]',
+      };
+    case 'unknown':
+      return {
+        label: 'Failed',
+        badgeClass: 'bg-[#FEE2E2] text-[#B91C1C] border-[#FECACA]',
+        borderClass: 'border-[#FECACA]',
+      };
+    default:
+      return {
+        label: 'Not Tested',
+        badgeClass: 'bg-[#F3F4F6] text-[#4B5563] border-[#E5E7EB]',
+        borderClass: 'border-[#E5E7EB]',
+      };
+  }
+}
+
 export const DebugHealthScreen: React.FC<{ onBackFromGuest?: () => void }> = ({ onBackFromGuest }) => {
   const { userId, tenantId } = useAuth();
   const [results, setResults] = useState<ProbeResult[]>([]);
   const [running, setRunning] = useState(false);
+  const [handshake, setHandshake] = useState<HandshakeDiagnostic | null>(null);
+  const [testingHandshake, setTestingHandshake] = useState(false);
+
+  const nativeRuntime = isCapacitorNative();
+  const activeBaseUrl = (api.defaults.baseURL || '').trim() || '(relative /api proxy)';
+  const currentOrigin = typeof window !== 'undefined' ? window.location.origin : 'unknown';
+  const onlineFlag = typeof navigator !== 'undefined' ? navigator.onLine : true;
+
+  const runBaseHandshakeDiagnostic = async (): Promise<HandshakeDiagnostic> => {
+    setTestingHandshake(true);
+    const start = performance.now();
+    const transport = nativeRuntime ? 'CapacitorHttp Native' : api.defaults.baseURL ? 'Direct Browser Fetch/XHR' : 'Express /api Proxy';
+    const checkedAt = new Date().toLocaleTimeString();
+
+    let reachabilityStep = 'Skipped';
+    let corsStep = 'Not evaluated';
+
+    // Step 1: Test raw TCP/DNS/TLS reachability to API_BASE_URL using no-cors fetch (ignores CORS)
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const diag: HandshakeDiagnostic = {
+        category: 'dns_network',
+        title: 'Device reports offline',
+        summary: 'navigator.onLine is false. Enable Wi-Fi or mobile data and retry.',
+        latencyMs: Math.round(performance.now() - start),
+        transport,
+        rawError: 'Offline (navigator.onLine === false)',
+        checkedAt,
+        reachabilityStep: 'Failed — device offline',
+        corsStep: 'Skipped',
+      };
+      setHandshake(diag);
+      setTestingHandshake(false);
+      return diag;
+    }
+
+    let rawHostReachable = false;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      await fetch(`${API_BASE_URL}/`, {
+        method: 'GET',
+        mode: 'no-cors',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      rawHostReachable = true;
+      reachabilityStep = 'Passed — DNS, TCP, and TLS handshake succeeded';
+    } catch (reachErr) {
+      const msg = reachErr instanceof Error ? reachErr.message : String(reachErr);
+      const isAbort = reachErr instanceof Error && reachErr.name === 'AbortError';
+      reachabilityStep = isAbort ? `Timed out after 8000ms (${msg})` : `Failed — ${msg}`;
+      if (!nativeRuntime) {
+        const diag: HandshakeDiagnostic = {
+          category: isAbort ? 'timeout' : 'dns_network',
+          title: isAbort ? 'Connection timed out reaching SwiftShip' : 'DNS, network, or TLS handshake failed',
+          summary: isAbort
+            ? `No TCP/TLS response from ${API_BASE_URL} within 8 seconds.`
+            : `Unable to establish a network/TLS connection to ${API_BASE_URL}. Check DNS, mobile internet, VPN, or firewall.`,
+          latencyMs: Math.round(performance.now() - start),
+          transport,
+          rawError: msg,
+          checkedAt,
+          reachabilityStep,
+          corsStep: 'Not reached (connection failed before CORS)',
+        };
+        setHandshake(diag);
+        setTestingHandshake(false);
+        return diag;
+      }
+    }
+
+    // Step 2: Test CORS / API response using the app's configured Axios client
+    try {
+      const res = await api.get('/api/profile/me', {
+        timeout: 10000,
+        validateStatus: () => true,
+      });
+      const latencyMs = Math.round(performance.now() - start);
+      const preview =
+        typeof res.data === 'string'
+          ? res.data.slice(0, 180)
+          : JSON.stringify(res.data)?.slice(0, 180);
+      const lowerPreview = (preview || '').toLowerCase();
+
+      if (res.status === 403 && lowerPreview.includes('cors')) {
+        corsStep = `Blocked by backend CORS policy (HTTP 403)`;
+        const diag: HandshakeDiagnostic = {
+          category: 'cors',
+          title: 'Backend rejected Origin via CORS',
+          summary: `Server is reachable, but Spring/Nginx rejected Origin "${currentOrigin}" with HTTP 403 (Invalid CORS request).`,
+          httpStatus: res.status,
+          latencyMs,
+          transport,
+          rawError: 'HTTP 403 Invalid CORS request',
+          responsePreview: preview,
+          checkedAt,
+          reachabilityStep,
+          corsStep,
+        };
+        setHandshake(diag);
+        setTestingHandshake(false);
+        return diag;
+      }
+
+      if (res.status >= 500) {
+        corsStep = `Passed — reached backend (HTTP ${res.status})`;
+        const diag: HandshakeDiagnostic = {
+          category: 'server',
+          title: `Upstream server error (HTTP ${res.status})`,
+          summary: `DNS, TLS, and CORS succeeded, but ${API_BASE_URL} returned a ${res.status} server-side error.`,
+          httpStatus: res.status,
+          latencyMs,
+          transport,
+          rawError: `HTTP ${res.status}`,
+          responsePreview: preview,
+          checkedAt,
+          reachabilityStep,
+          corsStep,
+        };
+        setHandshake(diag);
+        setTestingHandshake(false);
+        return diag;
+      }
+
+      corsStep = `Passed — HTTP ${res.status} received`;
+      const diag: HandshakeDiagnostic = {
+        category: 'ok',
+        title: `Connected to ${API_BASE_URL}`,
+        summary:
+          res.status === 401
+            ? 'Network, TLS, and CORS handshake succeeded (HTTP 401 expected without an active login token).'
+            : `Network, TLS, and API handshake succeeded with HTTP ${res.status}.`,
+        httpStatus: res.status,
+        latencyMs,
+        transport,
+        responsePreview: preview,
+        checkedAt,
+        reachabilityStep,
+        corsStep,
+      };
+      setHandshake(diag);
+      setTestingHandshake(false);
+      return diag;
+    } catch (err) {
+      const latencyMs = Math.round(performance.now() - start);
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      const axiosCode = axios.isAxiosError(err) ? err.code : undefined;
+      const isTimeout =
+        axiosCode === 'ECONNABORTED' ||
+        rawMessage.toLowerCase().includes('timeout');
+
+      if (isTimeout) {
+        const diag: HandshakeDiagnostic = {
+          category: 'timeout',
+          title: 'API request timed out',
+          summary: `The request to ${API_BASE_URL} exceeded 10 seconds without completing.`,
+          latencyMs,
+          transport,
+          rawError: `${axiosCode ? `[${axiosCode}] ` : ''}${rawMessage}`,
+          checkedAt,
+          reachabilityStep,
+          corsStep: 'Timed out before HTTP status',
+        };
+        setHandshake(diag);
+        setTestingHandshake(false);
+        return diag;
+      }
+
+      if (rawHostReachable && !nativeRuntime) {
+        corsStep = `Blocked in browser/WebView (${rawMessage})`;
+        const diag: HandshakeDiagnostic = {
+          category: 'cors',
+          title: 'Blocked by CORS policy',
+          summary: `Raw reachability to ${API_BASE_URL} succeeded (DNS & TLS work), but the CORS-mode API call was blocked by the browser/WebView for origin "${currentOrigin}".`,
+          latencyMs,
+          transport,
+          rawError: `${axiosCode ? `[${axiosCode}] ` : ''}${rawMessage}`,
+          checkedAt,
+          reachabilityStep,
+          corsStep,
+        };
+        setHandshake(diag);
+        setTestingHandshake(false);
+        return diag;
+      }
+
+      const diag: HandshakeDiagnostic = {
+        category: 'dns_network',
+        title: 'Handshake failed at network/transport layer',
+        summary: `Could not complete handshake to ${API_BASE_URL}. Check internet connectivity, DNS resolution, SSL certificates, or server availability.`,
+        latencyMs,
+        transport,
+        rawError: `${axiosCode ? `[${axiosCode}] ` : ''}${rawMessage}`,
+        checkedAt,
+        reachabilityStep,
+        corsStep: 'Failed before receiving HTTP status',
+      };
+      setHandshake(diag);
+      setTestingHandshake(false);
+      return diag;
+    }
+  };
 
   const runHealthChecks = async () => {
     setRunning(true);
+    await runBaseHandshakeDiagnostic();
+
     const endpoints = [
       '/api/orders',
       '/api/orders/cod-reconciliation',
@@ -866,43 +1155,140 @@ export const DebugHealthScreen: React.FC<{ onBackFromGuest?: () => void }> = ({ 
     setRunning(false);
   };
 
+  const categoryStyle = formatDiagnosticCategory(handshake?.category ?? 'idle');
+
   return (
     <div className="space-y-4 max-w-2xl">
-      <div className="flex items-center justify-between gap-3">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
           <h1 className="font-display text-2xl font-bold text-[#111827] tracking-tight">
             API Health Check
           </h1>
-          <p className="text-xs font-mono text-[#6B7280] mt-0.5">
-            Target: https://app.swiftship.sendit.co.in
+          <p className="text-xs font-mono text-[#6B7280] mt-0.5 break-all">
+            Target: {API_BASE_URL}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {onBackFromGuest && (
             <button
               type="button"
               onClick={onBackFromGuest}
-              className="h-11 px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#111827]"
+              className="h-10 px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#111827]"
             >
               Back to Login
             </button>
           )}
           <button
             type="button"
-            disabled={running}
-            onClick={() => void runHealthChecks()}
-            className="h-11 px-4 rounded-xl bg-[#3B82F6] text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#2563EB] disabled:opacity-60"
+            disabled={testingHandshake || running}
+            onClick={() => void runBaseHandshakeDiagnostic()}
+            className="h-10 px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-[#111827] text-xs font-semibold flex items-center gap-1.5 hover:bg-[#F9FAFB] disabled:opacity-60"
           >
-            <Play className="w-4 h-4" />
-            {running ? 'Running...' : 'Run Checks'}
+            <Activity className="w-3.5 h-3.5 text-[#3B82F6]" />
+            {testingHandshake ? 'Testing...' : 'Test Handshake'}
+          </button>
+          <button
+            type="button"
+            disabled={running || testingHandshake}
+            onClick={() => void runHealthChecks()}
+            className="h-10 px-4 rounded-xl bg-[#3B82F6] text-white text-xs font-semibold flex items-center gap-1.5 hover:bg-[#2563EB] disabled:opacity-60"
+          >
+            <Play className="w-3.5 h-3.5" />
+            {running ? 'Running...' : 'Run All Checks'}
           </button>
         </div>
       </div>
 
+      {/* Base API Handshake Diagnostic Card */}
+      <div className={`rounded-2xl bg-white border ${categoryStyle.borderClass} p-4 space-y-3`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Globe className="w-4 h-4 text-[#3B82F6]" />
+            <h2 className="text-sm font-bold text-[#111827]">Base API Connection Diagnostic</h2>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${categoryStyle.badgeClass}`}
+          >
+            {handshake?.category === 'ok' && <CheckCircle2 className="w-3 h-3" />}
+            {handshake?.category === 'cors' && <ShieldAlert className="w-3 h-3" />}
+            {handshake?.category === 'dns_network' && <WifiOff className="w-3 h-3" />}
+            {handshake?.category === 'timeout' && <AlertTriangle className="w-3 h-3" />}
+            {handshake?.category === 'server' && <ServerCrash className="w-3 h-3" />}
+            {categoryStyle.label}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-[#F9FAFB] border border-[#E5E7EB] rounded-xl p-3">
+          <div className="min-w-0">
+            <span className="text-[#6B7280] block text-[11px]">Runtime</span>
+            <span className="font-mono font-medium text-[#111827] break-all">
+              {nativeRuntime ? 'Capacitor Native App' : 'Web Browser / PWA'} ({onlineFlag ? 'Online' : 'Offline'})
+            </span>
+          </div>
+          <div className="min-w-0">
+            <span className="text-[#6B7280] block text-[11px]">Client Origin</span>
+            <span className="font-mono font-medium text-[#111827] break-all">{currentOrigin}</span>
+          </div>
+          <div className="min-w-0 sm:col-span-2">
+            <span className="text-[#6B7280] block text-[11px]">Configured Axios baseURL</span>
+            <span className="font-mono font-medium text-[#111827] break-all">{activeBaseUrl}</span>
+          </div>
+        </div>
+
+        {!handshake ? (
+          <p className="text-xs text-[#6B7280]">
+            Tap <span className="font-semibold text-[#111827]">Test Handshake</span> to isolate whether failures are caused by DNS/network, TLS, CORS, or the backend server.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#111827]">{handshake.title}</p>
+              <span className="font-mono text-[11px] text-[#6B7280] tabular-nums">
+                {handshake.latencyMs}ms · {handshake.checkedAt}
+              </span>
+            </div>
+            <p className="text-xs text-[#4B5563] leading-relaxed">{handshake.summary}</p>
+
+            <div className="rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] p-3 space-y-1.5 text-[11px]">
+              <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5">
+                <span className="text-[#6B7280]">1. DNS / TCP / TLS Reachability:</span>
+                <span className="font-mono text-[#111827] break-all">{handshake.reachabilityStep}</span>
+              </div>
+              <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5">
+                <span className="text-[#6B7280]">2. CORS &amp; API Handshake:</span>
+                <span className="font-mono text-[#111827] break-all">{handshake.corsStep}</span>
+              </div>
+              <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5">
+                <span className="text-[#6B7280]">Transport Layer:</span>
+                <span className="font-mono text-[#111827]">{handshake.transport}</span>
+              </div>
+              {handshake.httpStatus !== undefined && (
+                <div className="flex flex-col sm:flex-row sm:justify-between gap-0.5">
+                  <span className="text-[#6B7280]">HTTP Status:</span>
+                  <span className="font-mono font-semibold text-[#111827]">HTTP {handshake.httpStatus}</span>
+                </div>
+              )}
+            </div>
+
+            {(handshake.rawError || handshake.responsePreview) && (
+              <div className="rounded-xl bg-[#111827] text-[#F9FAFB] p-3 text-[11px] font-mono space-y-1 overflow-x-auto">
+                {handshake.rawError && (
+                  <p className="text-[#FCA5A5] break-all">Error: {handshake.rawError}</p>
+                )}
+                {handshake.responsePreview && (
+                  <p className="text-[#D1D5DB] break-all">Response: {handshake.responsePreview}</p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Endpoint Probes */}
       <div className="rounded-2xl bg-white border border-[#E5E7EB] overflow-hidden">
         {results.length === 0 ? (
           <div className="p-8 text-center text-sm text-[#6B7280]">
-            Tap Run Checks to test GET endpoints against the SwiftShip backend.
+            Tap Run All Checks to test GET endpoints against the SwiftShip backend.
           </div>
         ) : (
           <div className="divide-y divide-[#E5E7EB]">

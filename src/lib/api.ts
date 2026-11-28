@@ -1,21 +1,146 @@
-import axios from 'axios';
+import axios, { AxiosError, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios';
 import { useAuth } from './auth-store';
 
 export const API_BASE_URL = 'https://app.swiftship.sendit.co.in';
 
+interface CapacitorHttpResponse {
+  data: unknown;
+  status: number;
+  headers?: Record<string, string>;
+  url?: string;
+}
+
+interface CapacitorHttpPlugin {
+  request: (options: {
+    url: string;
+    method?: string;
+    headers?: Record<string, string>;
+    data?: unknown;
+    connectTimeout?: number;
+    readTimeout?: number;
+  }) => Promise<CapacitorHttpResponse>;
+}
+
+interface CapacitorWindow {
+  Capacitor?: {
+    isNativePlatform?: () => boolean;
+    Plugins?: {
+      CapacitorHttp?: CapacitorHttpPlugin;
+    };
+  };
+}
+
 export function isCapacitorNative(): boolean {
   if (typeof window === 'undefined') return false;
-  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+  const cap = (window as unknown as CapacitorWindow).Capacitor;
   return Boolean(cap?.isNativePlatform?.());
 }
 
-const resolvedBaseUrl =
-  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() ||
-  (isCapacitorNative() ? API_BASE_URL : '');
+function getCapacitorHttp(): CapacitorHttpPlugin | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as CapacitorWindow).Capacitor?.Plugins?.CapacitorHttp;
+}
+
+const resolvedBaseUrl = isCapacitorNative()
+  ? (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim() || API_BASE_URL
+  : '';
+
+const capacitorHttpAdapter = async (config: InternalAxiosRequestConfig): Promise<AxiosResponse> => {
+  const capHttp = getCapacitorHttp();
+  if (!isCapacitorNative() || !capHttp?.request) {
+    return axios.getAdapter(['xhr', 'fetch'])(config);
+  }
+
+  const uri = axios.getUri({
+    ...config,
+    baseURL: config.baseURL || API_BASE_URL,
+  });
+  const fullUrl = /^https?:\/\//i.test(uri)
+    ? uri
+    : `${API_BASE_URL}${uri.startsWith('/') ? '' : '/'}${uri}`;
+
+  const headers: Record<string, string> = {};
+  const rawHeaders =
+    config.headers && typeof (config.headers as { toJSON?: () => Record<string, unknown> }).toJSON === 'function'
+      ? (config.headers as { toJSON: () => Record<string, unknown> }).toJSON()
+      : ((config.headers as Record<string, unknown>) ?? {});
+
+  for (const [k, v] of Object.entries(rawHeaders)) {
+    if (v !== undefined && v !== null) {
+      headers[k] = String(v);
+    }
+  }
+  headers.Origin = API_BASE_URL;
+
+  let payload: unknown = config.data;
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        payload = JSON.parse(payload);
+      } catch {
+        // Leave string body as-is
+      }
+    }
+  }
+
+  const timeoutMs = config.timeout || 20000;
+  let capRes: CapacitorHttpResponse;
+  try {
+    capRes = await capHttp.request({
+      url: fullUrl,
+      method: (config.method || 'GET').toUpperCase(),
+      headers,
+      data: payload,
+      connectTimeout: timeoutMs,
+      readTimeout: timeoutMs,
+    });
+  } catch (err) {
+    throw new AxiosError(
+      err instanceof Error ? err.message : 'Network Error',
+      AxiosError.ERR_NETWORK,
+      config
+    );
+  }
+
+  let parsedData: unknown = capRes.data;
+  if (typeof parsedData === 'string') {
+    const trimmed = parsedData.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        parsedData = JSON.parse(parsedData);
+      } catch {
+        // Leave raw text as-is
+      }
+    }
+  }
+
+  const response: AxiosResponse = {
+    data: parsedData,
+    status: capRes.status,
+    statusText: String(capRes.status),
+    headers: capRes.headers ?? {},
+    config,
+  };
+
+  const validateStatus = config.validateStatus ?? ((status: number) => status >= 200 && status < 300);
+  if (!validateStatus(capRes.status)) {
+    throw new AxiosError(
+      `Request failed with status code ${capRes.status}`,
+      capRes.status >= 500 ? AxiosError.ERR_BAD_RESPONSE : AxiosError.ERR_BAD_REQUEST,
+      config,
+      undefined,
+      response
+    );
+  }
+
+  return response;
+};
 
 export const api = axios.create({
   baseURL: resolvedBaseUrl,
   timeout: 20000,
+  ...(isCapacitorNative() ? { adapter: capacitorHttpAdapter } : {}),
   headers: {
     'Content-Type': 'application/json',
     Accept: 'application/json',
@@ -27,7 +152,7 @@ api.interceptors.request.use((config) => {
   if (!token) {
     try {
       token = localStorage.getItem('swiftship_token');
-    } catch (e) {
+    } catch {
       token = null;
     }
   }
@@ -69,3 +194,4 @@ export function getApiErrorMessage(err: unknown): string {
   }
   return 'An unexpected error occurred.';
 }
+

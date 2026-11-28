@@ -37,6 +37,8 @@ import {
   useResolveDiscrepancyMutation,
   useSyncOrderTrackingMutation,
   useToggleCourierMutation,
+  useVerifyWalletTopupMutation,
+  useWallet,
   useWalletTopupMutation,
   useWeightDiscrepancies,
 } from '../hooks/useOrders';
@@ -64,19 +66,188 @@ import {
   useWarehouses,
 } from '../lib/warehouse-store';
 
+interface RazorpaySuccessResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+interface RazorpayFailureResponse {
+  error?: {
+    description?: string;
+    reason?: string;
+    code?: string;
+  };
+}
+
+interface RazorpayInstance {
+  open: () => void;
+  on: (event: 'payment.failed', handler: (response: RazorpayFailureResponse) => void) => void;
+}
+
+interface RazorpayConstructor {
+  new (options: {
+    key: string;
+    amount: number;
+    currency: string;
+    name: string;
+    description: string;
+    order_id: string;
+    handler: (response: RazorpaySuccessResponse) => void;
+    prefill?: {
+      name?: string;
+      email?: string;
+      contact?: string;
+    };
+    theme?: {
+      color?: string;
+    };
+    modal?: {
+      ondismiss?: () => void;
+    };
+  }): RazorpayInstance;
+}
+
+function loadRazorpayCheckoutScript(): Promise<RazorpayConstructor> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Razorpay Checkout is only available in browser contexts.'));
+  }
+  const existing = (window as unknown as { Razorpay?: RazorpayConstructor }).Razorpay;
+  if (existing) {
+    return Promise.resolve(existing);
+  }
+  return new Promise((resolve, reject) => {
+    const existingScript = document.querySelector<HTMLScriptElement>(
+      'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+    );
+    const onDone = () => {
+      const ctor = (window as unknown as { Razorpay?: RazorpayConstructor }).Razorpay;
+      if (ctor) resolve(ctor);
+      else reject(new Error('Razorpay SDK loaded but window.Razorpay is unavailable.'));
+    };
+    const onError = () => reject(new Error('Failed to load Razorpay Checkout SDK. Check your internet connection.'));
+
+    if (existingScript) {
+      existingScript.addEventListener('load', onDone, { once: true });
+      existingScript.addEventListener('error', onError, { once: true });
+      setTimeout(() => {
+        const ctor = (window as unknown as { Razorpay?: RazorpayConstructor }).Razorpay;
+        if (ctor) resolve(ctor);
+      }, 2500);
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.addEventListener('load', onDone, { once: true });
+    script.addEventListener('error', onError, { once: true });
+    document.head.appendChild(script);
+  });
+}
+
 export const WalletRechargeScreen: React.FC = () => {
-  const { userId, walletBalance } = useAuth();
+  const { userId, name, companyName, walletBalance } = useAuth();
+  const walletQuery = useWallet(userId);
+  const profileQuery = useMerchantProfile(userId);
   const topupMutation = useWalletTopupMutation();
+  const verifyMutation = useVerifyWalletTopupMutation();
   const [amount, setAmount] = useState('1000');
+  const [gatewayBusy, setGatewayBusy] = useState(false);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [paymentSuccess, setPaymentSuccess] = useState<{
+    amount: number;
+    paymentId: string;
+    orderId: string;
+  } | null>(null);
 
   const presets = [500, 1000, 2500, 5000];
+  const displayedBalance = walletQuery.data?.balance ?? walletBalance;
 
-  const handleInitialize = async (e: React.FormEvent) => {
+  const handlePayNow = async (e: React.FormEvent) => {
     e.preventDefault();
     const numeric = Number(amount);
-    if (!numeric || numeric < 100 || !userId) return;
-    await topupMutation.mutateAsync({ userId, amount: numeric });
+    if (!numeric || numeric < 100 || !userId) {
+      setPaymentError('Minimum wallet recharge amount is ₹100.');
+      return;
+    }
+
+    setPaymentError(null);
+    setPaymentSuccess(null);
+    setGatewayBusy(true);
+
+    try {
+      const [RazorpayCtor, initData] = await Promise.all([
+        loadRazorpayCheckoutScript(),
+        topupMutation.mutateAsync({ userId, amount: numeric }),
+      ]);
+
+      const keyId = String(initData.keyId ?? initData.key ?? initData.razorpayKey ?? '').trim();
+      const orderId = String(initData.orderId ?? initData.razorpayOrderId ?? '').trim();
+      const orderAmount = Number(initData.amount ?? Math.round(numeric * 100));
+      const currency = String(initData.currency ?? 'INR');
+
+      if (!keyId || !orderId) {
+        throw new Error('Payment gateway did not return a valid Razorpay key or order ID.');
+      }
+
+      const rzp = new RazorpayCtor({
+        key: keyId,
+        amount: orderAmount,
+        currency,
+        name: 'SwiftShip Solutions',
+        description: `Wallet Top-up for ${companyName || name || 'Merchant'}`,
+        order_id: orderId,
+        handler: async (response) => {
+          try {
+            await verifyMutation.mutateAsync({
+              userId,
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            });
+            await walletQuery.refetch();
+            setPaymentSuccess({
+              amount: numeric,
+              paymentId: response.razorpay_payment_id,
+              orderId: response.razorpay_order_id,
+            });
+          } catch (verifyErr) {
+            setPaymentError(
+              getApiErrorMessage(verifyErr) ||
+                'Payment succeeded at Razorpay, but verification failed. Please contact support with Payment ID: ' +
+                  response.razorpay_payment_id
+            );
+          } finally {
+            setGatewayBusy(false);
+          }
+        },
+        prefill: {
+          name: profileQuery.data?.name || name || '',
+          email: profileQuery.data?.email || '',
+          contact: profileQuery.data?.phone || '',
+        },
+        theme: { color: '#3B82F6' },
+        modal: {
+          ondismiss: () => {
+            setGatewayBusy(false);
+          },
+        },
+      });
+
+      rzp.on('payment.failed', (failure) => {
+        setGatewayBusy(false);
+        setPaymentError(failure.error?.description || 'Razorpay payment failed. Please try again.');
+      });
+
+      rzp.open();
+    } catch (err) {
+      setGatewayBusy(false);
+      setPaymentError(getApiErrorMessage(err));
+    }
   };
+
+  const isWorking = gatewayBusy || topupMutation.isPending || verifyMutation.isPending;
 
   return (
     <div className="space-y-5 max-w-xl">
@@ -85,11 +256,11 @@ export const WalletRechargeScreen: React.FC = () => {
           Wallet Recharge
         </h1>
         <p className="text-xs text-[#6B7280] mt-0.5">
-          Current balance: <span className="font-mono font-semibold text-[#111827]">{formatCurrency(walletBalance)}</span>
+          Current balance: <span className="font-mono font-semibold text-[#111827]">{formatCurrency(displayedBalance)}</span>
         </p>
       </div>
 
-      <form onSubmit={(e) => void handleInitialize(e)} className="rounded-2xl bg-white border border-[#E5E7EB] p-5 space-y-4">
+      <form onSubmit={(e) => void handlePayNow(e)} className="rounded-2xl bg-white border border-[#E5E7EB] p-5 space-y-4">
         <div>
           <label htmlFor="recharge-amt" className="block text-xs font-medium text-[#111827] mb-1.5">
             Recharge Amount (INR)
@@ -110,6 +281,7 @@ export const WalletRechargeScreen: React.FC = () => {
             <button
               key={val}
               type="button"
+              disabled={isWorking}
               onClick={() => setAmount(String(val))}
               className={`min-h-[44px] rounded-xl border text-xs font-mono font-semibold transition ${
                 Number(amount) === val
@@ -122,31 +294,38 @@ export const WalletRechargeScreen: React.FC = () => {
           ))}
         </div>
 
-        {topupMutation.isError && (
+        {paymentError && (
           <div className="rounded-xl bg-[#DC2626]/10 px-3.5 py-2.5 text-xs text-[#DC2626] font-medium">
-            {getApiErrorMessage(topupMutation.error)}
+            {paymentError}
           </div>
         )}
 
-        {topupMutation.isSuccess && (
+        {paymentSuccess && (
           <div className="rounded-xl bg-[#16A34A]/10 px-4 py-3 text-xs text-[#16A34A] space-y-1">
             <p className="font-semibold flex items-center gap-1.5">
               <Check className="w-4 h-4" />
-              Razorpay top-up initialized
+              {formatCurrency(paymentSuccess.amount)} added to your wallet
             </p>
-            <p className="font-mono text-[#111827]">
-              Order ID: {String(topupMutation.data.razorpayOrderId ?? topupMutation.data.orderId ?? 'Initialized')}
+            <p className="font-mono text-[#111827] break-all">
+              Payment ID: {paymentSuccess.paymentId}
+            </p>
+            <p className="font-mono text-[#6B7280] break-all">
+              Order ID: {paymentSuccess.orderId}
             </p>
           </div>
         )}
 
         <button
           type="submit"
-          disabled={topupMutation.isPending}
+          disabled={isWorking}
           className="w-full h-12 rounded-xl bg-[#3B82F6] text-white font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#2563EB] disabled:opacity-60"
         >
           <CreditCard className="w-4 h-4" />
-          {topupMutation.isPending ? 'Initializing Razorpay...' : `Proceed to Pay ${formatCurrency(Number(amount) || 0)}`}
+          {verifyMutation.isPending
+            ? 'Verifying Payment...'
+            : isWorking
+              ? 'Opening Razorpay...'
+              : `Proceed to Pay ${formatCurrency(Number(amount) || 0)}`}
         </button>
       </form>
     </div>
@@ -164,9 +343,36 @@ export const PendingPayoutsScreen: React.FC = () => {
 
   const items = codQuery.data ?? [];
 
+  const { userId } = useAuth();
+  const billingTerms = loadSellerBillingTerms(userId);
+
   const totalQueueAmount = useMemo(
-    () => items.filter((i) => i.status !== 'COD_REMITTED').reduce((s, i) => s + i.amount, 0),
-    [items]
+    () =>
+      items
+        .filter((i) => i.status !== 'COD_REMITTED')
+        .reduce((sum, i) => {
+          const gross = i.amount;
+          const hasRates = Boolean(
+            i.awbNumber &&
+              i.awbNumber.trim() !== '' &&
+              i.courierPartner &&
+              i.courierPartner !== 'Unassigned'
+          );
+          const freight =
+            billingTerms.billingType === 'POSTPAID_CREDIT' && hasRates ? 45 : 0;
+          const comm =
+            billingTerms.billingType === 'POSTPAID_CREDIT'
+              ? Number(
+                  (
+                    (gross *
+                      (billingTerms.codCommissionPct || 1.5)) /
+                    100
+                  ).toFixed(2)
+                )
+              : 0;
+          return sum + Math.max(0, gross - freight - comm);
+        }, 0),
+    [items, billingTerms]
   );
   const cashCollectedCount = useMemo(
     () => items.filter((i) => i.status === 'CASH_COLLECTED').length,
@@ -459,17 +665,46 @@ export const PayoutDetailScreen: React.FC<{ id: string }> = ({ id }) => {
 
   // Postpaid / credit system deductions
   const grossAmount = p.codCollected || p.amount;
-  const freightDeduction =
-    billingTerms.billingType === 'POSTPAID_CREDIT'
-      ? p.freightDeducted || linkedOrder?.freightCharge || 65
+  const hasCourierRates = Boolean(
+    (p.freightDeducted && p.freightDeducted > 0) ||
+      (linkedOrder && linkedOrder.freightCharge > 0) ||
+      (linkedOrder?.courierPartner &&
+        linkedOrder.courierPartner.trim() !== '' &&
+        linkedOrder.courierPartner !== 'Unassigned') ||
+      (p.awbNumber && p.awbNumber.trim() !== '') ||
+      (codFallback?.awbNumber && codFallback.awbNumber.trim() !== '')
+  );
+
+  const baseFreight =
+    billingTerms.billingType === 'POSTPAID_CREDIT' && hasCourierRates
+      ? p.freightDeducted || linkedOrder?.freightCharge || 45
       : 0;
+  const isRtoOrder =
+    hasCourierRates &&
+    (isRTO(linkedOrder?.status) ||
+      (p.notes || '').toUpperCase().includes('RTO'));
+  const isReturn =
+    hasCourierRates &&
+    ((linkedOrder?.paymentMethod as string) === 'RETURN' ||
+      (p.notes || '').toUpperCase().includes('RETURN') ||
+      (p.notes || '').toUpperCase().includes('REVERSE'));
+
+  const forwardCharge =
+    hasCourierRates && baseFreight > 0 ? baseFreight : 0;
+  const rtoCharge = isRtoOrder ? 45 : 0;
+  const reversePickupCharge = isReturn ? 35 : 0;
+  const freightDeduction =
+    forwardCharge + rtoCharge + reversePickupCharge;
   const codCommission =
     billingTerms.billingType === 'POSTPAID_CREDIT'
       ? (p.deductions && p.deductions > 0
           ? p.deductions
           : Number(((grossAmount * (billingTerms.codCommissionPct || 1.5)) / 100).toFixed(2)))
       : 0;
-  const netPayable = Math.max(0, grossAmount - freightDeduction - codCommission);
+  const rawNetPayable = grossAmount - freightDeduction - codCommission;
+  const isDeficit = rawNetPayable < 0;
+  const deficitAmount = isDeficit ? Math.abs(rawNetPayable) : 0;
+  const netPayable = Math.max(0, rawNetPayable);
 
   const upperStatus = (p.status || '').toUpperCase();
   const isRemitted = Boolean(
@@ -523,8 +758,8 @@ export const PayoutDetailScreen: React.FC<{ id: string }> = ({ id }) => {
       <div className="rounded-2xl bg-white border border-[#E5E7EB] p-5 space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-xs text-[#6B7280]">Net Payable</span>
-          <span className="font-mono text-2xl font-bold text-[#16A34A] tabular-nums">
-            {formatCurrency(netPayable)}
+          <span className={`font-mono text-2xl font-bold tabular-nums ${isDeficit ? 'text-[#DC2626]' : 'text-[#16A34A]'}`}>
+            {isDeficit ? `-${formatCurrency(deficitAmount)}` : formatCurrency(netPayable)}
           </span>
         </div>
         <div className="border-t border-[#E5E7EB] pt-3 space-y-2 text-xs">
@@ -596,18 +831,54 @@ export const PayoutDetailScreen: React.FC<{ id: string }> = ({ id }) => {
             <span className="text-[#6B7280]">Gross COD Collected</span>
             <span className="font-mono font-medium">{formatCurrency(grossAmount)}</span>
           </div>
-          <div className="flex justify-between text-[#DC2626]">
-            <span>Less: Freight / Courier Charges</span>
-            <span className="font-mono font-medium">-{formatCurrency(freightDeduction)}</span>
+          <div className="space-y-1.5 py-1 border-y border-[#E5E7EB]">
+            <span className="text-[11px] font-semibold text-[#6B7280] uppercase tracking-wider block">
+              Courier Charges Breakdown
+            </span>
+            {forwardCharge > 0 && (
+              <div className="flex justify-between text-[#DC2626]">
+                <span>Forward Charges</span>
+                <span className="font-mono font-medium">-{formatCurrency(forwardCharge)}</span>
+              </div>
+            )}
+            {rtoCharge > 0 && (
+              <div className="flex justify-between text-[#DC2626]">
+                <span>RTO Charges</span>
+                <span className="font-mono font-medium">-{formatCurrency(rtoCharge)}</span>
+              </div>
+            )}
+            {reversePickupCharge > 0 && (
+              <div className="flex justify-between text-[#DC2626]">
+                <span>Reverse Pickup Charges</span>
+                <span className="font-mono font-medium">-{formatCurrency(reversePickupCharge)}</span>
+              </div>
+            )}
+            <div className="flex justify-between text-[#111827] font-semibold pt-1">
+              <span>Total Freight / Courier Charges</span>
+              <span className="font-mono text-[#DC2626]">-{formatCurrency(freightDeduction)}</span>
+            </div>
           </div>
           <div className="flex justify-between text-[#DC2626]">
             <span>Less: COD Commission ({billingTerms.codCommissionPct}%)</span>
             <span className="font-mono font-medium">-{formatCurrency(codCommission)}</span>
           </div>
+          {isDeficit && (
+            <div className="flex justify-between text-[#DC2626] font-semibold">
+              <span>Deficit Carry-Forward Adjustment (Adjusted on Settlement Date)</span>
+              <span className="font-mono">-{formatCurrency(deficitAmount)}</span>
+            </div>
+          )}
           <div className="border-t border-[#E5E7EB] pt-2 flex justify-between font-bold text-[#111827]">
             <span>Net Settlement Payout</span>
-            <span className="font-mono text-sm text-[#16A34A]">{formatCurrency(netPayable)}</span>
+            <span className={`font-mono text-sm ${isDeficit ? 'text-[#DC2626]' : 'text-[#16A34A]'}`}>
+              {isDeficit ? `-${formatCurrency(deficitAmount)} (Deficit)` : formatCurrency(netPayable)}
+            </span>
           </div>
+          {isDeficit && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] text-amber-800 leading-relaxed">
+              Order value ({formatCurrency(grossAmount)}) is less than total freight &amp; courier charges ({formatCurrency(freightDeduction + codCommission)}). A negative deficit entry of <span className="font-mono font-semibold">-{formatCurrency(deficitAmount)}</span> has been recorded and will be adjusted against your upcoming settlements on <span className="font-semibold">{formatDate(settlementDate.toISOString())}</span>.
+            </div>
+          )}
         </div>
       )}
 
@@ -1457,8 +1728,7 @@ export const OrderTrackingScreen: React.FC<{ initialOrderId?: string }> = ({ ini
                   key={order.id}
                   type="button"
                   onClick={() => {
-                    setSyncMsg(null);
-                    setSelectedId(order.id);
+                    navigate({ name: 'order-detail', id: order.id });
                   }}
                   className={`w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition ${
                     selected ? 'bg-[#3B82F6]/5 border-l-4 border-l-[#3B82F6]' : 'hover:bg-[#F5F6FA]/70'

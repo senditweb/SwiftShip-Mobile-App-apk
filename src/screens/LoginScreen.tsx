@@ -17,6 +17,7 @@ import {
   useVerifyOtpMutation,
 } from '../hooks/useOrders';
 import { getApiErrorMessage, isCapacitorNative } from '../lib/api';
+import { DebugHealthScreen } from './AccountAndDebugScreens';
 
 const GOOGLE_CLIENT_ID = '720935302133-utd2asf5upbcl79p5f0hn89sj292e3vl.apps.googleusercontent.com';
 
@@ -67,6 +68,7 @@ export const LoginScreen: React.FC = () => {
   const [countdown, setCountdown] = useState(0);
   const [customError, setCustomError] = useState<string | null>(null);
   const [googleReady, setGoogleReady] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   const googleBtnContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -229,6 +231,20 @@ export const LoginScreen: React.FC = () => {
     (verifyOtpMutation.isError && getApiErrorMessage(verifyOtpMutation.error)) ||
     (googleLoginMutation.isError && getApiErrorMessage(googleLoginMutation.error));
 
+  const isConnectivityError =
+    typeof currentError === 'string' &&
+    /unable to reach|cors|network|timeout/i.test(currentError);
+
+  if (showDiagnostics) {
+    return (
+      <div className="min-h-screen bg-[#F5F6FA] px-4 py-6 sm:px-6 flex justify-center">
+        <div className="w-full max-w-2xl">
+          <DebugHealthScreen onBackFromGuest={() => setShowDiagnostics(false)} />
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F5F6FA] flex flex-col justify-center items-center px-4 py-8 sm:px-6">
       {/* Centered Native App Card */}
@@ -284,7 +300,16 @@ export const LoginScreen: React.FC = () => {
             role="alert"
             className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 font-medium leading-relaxed"
           >
-            {currentError}
+            <p>{currentError}</p>
+            {isConnectivityError && (
+              <button
+                type="button"
+                onClick={() => setShowDiagnostics(true)}
+                className="mt-1.5 inline-flex items-center text-[11px] font-semibold text-rose-800 underline underline-offset-2 hover:text-rose-950"
+              >
+                Run Connection Diagnostic
+              </button>
+            )}
           </div>
         )}
 

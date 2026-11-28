@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "SwiftshipMobile",
+    "slug": "swiftship-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "swiftship",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "in.co.sendit.swiftship",
+      "buildNumber": "1",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "in.co.sendit.swiftship",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#3B82F6"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

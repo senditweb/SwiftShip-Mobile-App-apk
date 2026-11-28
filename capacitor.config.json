@@ -1,0 +1,13 @@
+{
+  "appId": "com.sendit.swiftship",
+  "appName": "SwiftshipMobile",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

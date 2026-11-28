@@ -1,0 +1,6 @@
+{
+  "name": "SwiftshipMobile",
+  "description": "iOS and Android compatible mobile logistics and courier SaaS app for SwiftShip.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

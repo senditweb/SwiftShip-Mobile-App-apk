@@ -3,8 +3,6 @@
   "appName": "SwiftshipMobile",
   "webDir": "dist",
   "server": {
-    "url": "https://app.swiftship.sendit.co.in",
-    "cleartext": false,
     "androidScheme": "https",
     "allowNavigation": [
       "app.swiftship.sendit.co.in",

@@ -49,7 +49,19 @@ jobs:
         run: npm run build
 
       - name: Initialize & sync Capacitor Android project
+        env:
+          LIVE_WEB_URL: ${{ secrets.LIVE_WEB_URL }}
         run: |
+          if [ -n "$LIVE_WEB_URL" ]; then
+            echo "Applying custom LIVE_WEB_URL: $LIVE_WEB_URL"
+            node -e '
+              const fs = require("fs");
+              const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+              cfg.server = cfg.server || {};
+              cfg.server.url = process.env.LIVE_WEB_URL;
+              fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2));
+            '
+          fi
           if [ ! -d "android" ]; then
             npx cap add android
           fi

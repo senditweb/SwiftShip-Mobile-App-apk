@@ -1,7 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
-  ArrowRight,
   Building,
   CheckCircle2,
   CreditCard,
@@ -18,59 +17,19 @@ import {
   User,
 } from 'lucide-react';
 import {
-  useGoogleLoginMutation,
   useLoginMutation,
   useSendOtpMutation,
   useSignupMutation,
   useVerifyOtpMutation,
 } from '../hooks/useOrders';
-import { getApiErrorMessage, isCapacitorNative } from '../lib/api';
+import { getApiErrorMessage } from '../lib/api';
 import { DebugHealthScreen } from './AccountAndDebugScreens';
-
-const GOOGLE_CLIENT_ID = '720935302133-utd2asf5upbcl79p5f0hn89sj292e3vl.apps.googleusercontent.com';
-
-interface GoogleResponse {
-  credential?: string;
-  select_by?: string;
-}
-
-interface GoogleIdentityServices {
-  accounts?: {
-    id?: {
-      initialize: (config: {
-        client_id: string;
-        callback: (response: GoogleResponse) => void;
-        auto_select?: boolean;
-        cancel_on_tap_outside?: boolean;
-      }) => void;
-      renderButton: (
-        parent: HTMLElement,
-        options: {
-          type?: 'standard' | 'icon';
-          theme?: 'outline' | 'filled_blue' | 'filled_black';
-          size?: 'large' | 'medium' | 'small';
-          text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
-          shape?: 'rectangular' | 'pill' | 'circle' | 'square';
-          width?: number | string;
-        }
-      ) => void;
-      prompt?: () => void;
-      cancel?: () => void;
-    };
-  };
-}
-
-function getGoogleId() {
-  if (typeof window === 'undefined') return undefined;
-  const win = window as unknown as { google?: GoogleIdentityServices };
-  return win.google?.accounts?.id;
-}
 
 export const LoginScreen: React.FC = () => {
   const [authMode, setAuthMode] = useState<'signin' | 'signup' | 'forgot'>('signin');
   const [activeTab, setActiveTab] = useState<'password' | 'otp'>('password');
 
-  // Sign In State
+  // Sign In credentials
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -80,7 +39,7 @@ export const LoginScreen: React.FC = () => {
   const [otpSent, setOtpSent] = useState(false);
   const [countdown, setCountdown] = useState(0);
 
-  // Sign Up State (All 7 webapp fields)
+  // Sign Up Form (All 7 webapp fields)
   const [signupForm, setSignupForm] = useState({
     companyName: '',
     gstin: '',
@@ -95,16 +54,12 @@ export const LoginScreen: React.FC = () => {
 
   // Feedback State
   const [customError, setCustomError] = useState<string | null>(null);
-  const [googleReady, setGoogleReady] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
-
-  const googleBtnContainerRef = useRef<HTMLDivElement | null>(null);
 
   const loginMutation = useLoginMutation();
   const signupMutation = useSignupMutation();
   const sendOtpMutation = useSendOtpMutation();
   const verifyOtpMutation = useVerifyOtpMutation();
-  const googleLoginMutation = useGoogleLoginMutation();
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -114,84 +69,6 @@ export const LoginScreen: React.FC = () => {
     return () => clearInterval(timer);
   }, [countdown]);
 
-  const nativeShell = isCapacitorNative();
-
-  useEffect(() => {
-    if (nativeShell || authMode !== 'signin') return;
-    let intervalId: ReturnType<typeof setInterval> | null = null;
-
-    const setupGoogle = () => {
-      const googleId = getGoogleId();
-      if (!googleId || !googleBtnContainerRef.current) {
-        return false;
-      }
-
-      try {
-        googleId.cancel?.();
-        googleId.initialize({
-          client_id: GOOGLE_CLIENT_ID,
-          callback: (response: GoogleResponse) => {
-            if (!response.credential) {
-              setCustomError('Google credential was not returned. Please try again.');
-              return;
-            }
-            setCustomError(null);
-            googleLoginMutation.mutate(
-              { idToken: response.credential },
-              {
-                onError: (err) => {
-                  const msg = getApiErrorMessage(err);
-                  if (msg.toLowerCase().includes('password')) {
-                    setCustomError('This email is registered with password. Please sign in with email & password.');
-                  } else {
-                    setCustomError(msg || 'Google authentication failed.');
-                  }
-                },
-              }
-            );
-          },
-          auto_select: false,
-          cancel_on_tap_outside: true,
-        });
-
-        googleBtnContainerRef.current.innerHTML = '';
-        const containerWidth = googleBtnContainerRef.current.clientWidth || 280;
-        const buttonWidth = Math.min(360, Math.max(240, containerWidth));
-        googleId.renderButton(googleBtnContainerRef.current, {
-          type: 'standard',
-          theme: 'outline',
-          size: 'large',
-          text: 'signin_with',
-          shape: 'rectangular',
-          width: buttonWidth,
-        });
-
-        setGoogleReady(true);
-        return true;
-      } catch (err) {
-        console.error('Failed to initialize Google Sign-In:', err);
-        return false;
-      }
-    };
-
-    if (!setupGoogle()) {
-      intervalId = setInterval(() => {
-        if (setupGoogle() && intervalId) {
-          clearInterval(intervalId);
-        }
-      }, 350);
-    }
-
-    return () => {
-      if (intervalId) clearInterval(intervalId);
-      try {
-        getGoogleId()?.cancel?.();
-      } catch {
-        // Ignore cleanup errors
-      }
-    };
-  }, [googleLoginMutation, nativeShell, authMode]);
-
   // Sign In handler
   const handlePasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,7 +77,7 @@ export const LoginScreen: React.FC = () => {
     loginMutation.mutate({ email: email.trim(), password });
   };
 
-  // Sign Up handler matching Webapp
+  // Sign Up handler
   const handleSignupSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setCustomError(null);
@@ -244,9 +121,7 @@ export const LoginScreen: React.FC = () => {
       },
       {
         onSuccess: (result) => {
-          if (result.autoLoggedIn) {
-            return;
-          }
+          if (result.autoLoggedIn) return;
           setSignupSuccessMsg(
             'Merchant registered successfully. Sign in next to add your Manage Ecom Pickup Address.'
           );
@@ -319,15 +194,13 @@ export const LoginScreen: React.FC = () => {
     loginMutation.isPending ||
     signupMutation.isPending ||
     sendOtpMutation.isPending ||
-    verifyOtpMutation.isPending ||
-    googleLoginMutation.isPending;
+    verifyOtpMutation.isPending;
 
   const currentError =
     customError ||
     (loginMutation.isError && getApiErrorMessage(loginMutation.error)) ||
     (signupMutation.isError && getApiErrorMessage(signupMutation.error)) ||
-    (verifyOtpMutation.isError && getApiErrorMessage(verifyOtpMutation.error)) ||
-    (googleLoginMutation.isError && getApiErrorMessage(googleLoginMutation.error));
+    (verifyOtpMutation.isError && getApiErrorMessage(verifyOtpMutation.error));
 
   const isConnectivityError =
     typeof currentError === 'string' &&
@@ -335,8 +208,8 @@ export const LoginScreen: React.FC = () => {
 
   if (showDiagnostics) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] px-4 py-8 flex justify-center items-center">
-        <div className="w-full max-w-2xl">
+      <div className="min-h-screen bg-white px-4 py-8 flex justify-center items-center">
+        <div className="w-full max-w-md">
           <DebugHealthScreen onBackFromGuest={() => setShowDiagnostics(false)} />
         </div>
       </div>
@@ -344,56 +217,44 @@ export const LoginScreen: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center items-center px-4 py-8 sm:px-6">
-      <div className={`w-full ${authMode === 'signup' ? 'max-w-xl' : 'max-w-md'} bg-white rounded-3xl border border-[#E2E8F0] shadow-xl shadow-slate-100 p-6 sm:p-8 transition-all`}>
+    <div className="min-h-screen bg-white flex flex-col justify-between items-center px-6 py-8 sm:py-12">
+      <div className="w-full max-w-sm sm:max-w-md flex flex-col items-center">
         {/* Brand Header */}
-        <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-tr from-[#2563EB] to-[#3B82F6] flex items-center justify-center text-white shadow-lg shadow-blue-500/25 mb-3">
-            <Package className="w-6 h-6" />
+        <div className="flex flex-col items-center text-center mt-2 mb-8">
+          <div className="flex items-center gap-2 mb-1">
+            <div className="w-9 h-9 rounded-xl bg-[#0F172A] flex items-center justify-center text-white shadow-sm">
+              <Package className="w-5 h-5 text-white" />
+            </div>
+            <span className="font-display text-2xl font-black tracking-tight text-[#0F172A]">
+              SwiftShip
+            </span>
           </div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-[#0F172A]">
-            SwiftShip
-          </h1>
-          <p className="text-xs text-[#64748B] mt-0.5 font-medium">
-            Merchant Logistics &amp; Shipping Portal
+          <p className="text-[11px] font-semibold tracking-wider text-[#94A3B8] uppercase">
+            A Smart Logistics Partner
           </p>
         </div>
 
-        {/* Mode Selector Pill Toggle */}
-        <div className="grid grid-cols-2 p-1 rounded-2xl bg-[#F1F5F9] border border-[#E2E8F0] mb-6">
-          <button
-            type="button"
-            onClick={() => {
-              setAuthMode('signin');
-              setCustomError(null);
-            }}
-            className={`min-h-[42px] rounded-xl text-xs font-semibold transition ${
-              authMode === 'signin'
-                ? 'bg-white text-[#0F172A] shadow-xs'
-                : 'text-[#64748B] hover:text-[#0F172A]'
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAuthMode('signup');
-              setCustomError(null);
-            }}
-            className={`min-h-[42px] rounded-xl text-xs font-semibold transition ${
-              authMode === 'signup'
-                ? 'bg-white text-[#0F172A] shadow-xs'
-                : 'text-[#64748B] hover:text-[#0F172A]'
-            }`}
-          >
-            Create Account
-          </button>
+        {/* Headings */}
+        <div className="w-full text-center mb-7">
+          <h1 className="font-display text-3xl font-extrabold text-[#111827] tracking-tight mb-2">
+            {authMode === 'signin'
+              ? 'Welcome Back!'
+              : authMode === 'signup'
+              ? 'Create Account'
+              : 'Reset Password'}
+          </h1>
+          <p className="text-sm font-medium text-[#6B7280]">
+            {authMode === 'signin'
+              ? 'Enter your details below'
+              : authMode === 'signup'
+              ? 'Fill in the information below'
+              : 'Follow the steps to recover access'}
+          </p>
         </div>
 
-        {/* Global Feedback Banner */}
+        {/* Feedback Banners */}
         {signupSuccessMsg && (
-          <div className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 flex items-start gap-2.5">
+          <div className="w-full mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 flex items-start gap-2.5">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
             <p className="font-medium leading-relaxed">{signupSuccessMsg}</p>
           </div>
@@ -402,7 +263,7 @@ export const LoginScreen: React.FC = () => {
         {currentError && (
           <div
             role="alert"
-            className="mb-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 font-medium leading-relaxed"
+            className="w-full mb-5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 font-medium leading-relaxed"
           >
             <p>{currentError}</p>
             {isConnectivityError && (
@@ -419,19 +280,19 @@ export const LoginScreen: React.FC = () => {
 
         {/* SIGN IN VIEW */}
         {authMode === 'signin' && (
-          <div className="space-y-5">
-            {/* Password vs OTP Mode Tabs */}
-            <div className="grid grid-cols-2 p-1 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+          <div className="w-full space-y-4">
+            {/* Seamless Tab Toggle */}
+            <div className="flex justify-center gap-6 mb-2 text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => {
                   setActiveTab('password');
                   setCustomError(null);
                 }}
-                className={`min-h-[38px] rounded-lg text-xs font-semibold transition ${
+                className={`pb-1 border-b-2 transition ${
                   activeTab === 'password'
-                    ? 'bg-white text-[#0F172A] shadow-xs'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
+                    ? 'border-[#111827] text-[#111827]'
+                    : 'border-transparent text-[#9CA3AF] hover:text-[#6B7280]'
                 }`}
               >
                 Password Login
@@ -442,10 +303,10 @@ export const LoginScreen: React.FC = () => {
                   setActiveTab('otp');
                   setCustomError(null);
                 }}
-                className={`min-h-[38px] rounded-lg text-xs font-semibold transition ${
+                className={`pb-1 border-b-2 transition ${
                   activeTab === 'otp'
-                    ? 'bg-white text-[#0F172A] shadow-xs'
-                    : 'text-[#64748B] hover:text-[#0F172A]'
+                    ? 'border-[#111827] text-[#111827]'
+                    : 'border-transparent text-[#9CA3AF] hover:text-[#6B7280]'
                 }`}
               >
                 OTP Login
@@ -454,101 +315,96 @@ export const LoginScreen: React.FC = () => {
 
             {activeTab === 'password' ? (
               <form onSubmit={handlePasswordSubmit} className="space-y-4">
-                <div>
-                  <label htmlFor="login-email" className="block text-xs font-semibold text-[#334155] mb-1.5">
-                    Email Address
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="login-email"
-                      type="email"
-                      autoComplete="username"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@company.com"
-                      className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-4 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white transition"
-                    />
+                {/* Email Input */}
+                <div className="relative">
+                  <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                    <Mail className="w-5 h-5 stroke-[1.5]" />
                   </div>
+                  <input
+                    type="email"
+                    autoComplete="username"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="EMAIL ADDRESS"
+                    className="w-full h-14 pl-12 pr-4 rounded-2xl bg-[#F0F2F5] text-sm text-[#111827] placeholder:text-[#9CA3AF] placeholder:font-medium placeholder:text-xs placeholder:tracking-wider focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] transition"
+                  />
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label htmlFor="login-password" className="block text-xs font-semibold text-[#334155]">
-                      Password
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('forgot');
-                        setCustomError(null);
-                      }}
-                      className="text-xs text-[#2563EB] hover:text-[#1D4ED8] font-semibold"
-                    >
-                      Forgot password?
-                    </button>
+                {/* Password Input */}
+                <div className="relative">
+                  <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                    <KeyRound className="w-5 h-5 stroke-[1.5]" />
                   </div>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="login-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="current-password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-12 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white transition"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      className="min-h-[44px] min-w-[44px] flex items-center justify-center absolute right-0 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#0F172A]"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="PASSWORD"
+                    className="w-full h-14 pl-12 pr-12 rounded-2xl bg-[#F0F2F5] text-sm text-[#111827] placeholder:text-[#9CA3AF] placeholder:font-medium placeholder:text-xs placeholder:tracking-wider focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] transition"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="min-h-[44px] min-w-[44px] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-[#111827]"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-5 h-5 stroke-[1.5]" />
+                    ) : (
+                      <Eye className="w-5 h-5 stroke-[1.5]" />
+                    )}
+                  </button>
                 </div>
 
+                {/* Forgot Password Link with Correct Spelling */}
+                <div className="flex justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('forgot');
+                      setCustomError(null);
+                    }}
+                    className="text-[11px] font-bold tracking-wider uppercase text-[#111827] hover:underline"
+                  >
+                    FORGOT YOUR PASSWORD?
+                  </button>
+                </div>
+
+                {/* Log In Button */}
                 <button
                   type="submit"
                   disabled={loginMutation.isPending}
-                  className="w-full h-11 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.99] transition shadow-md shadow-blue-500/15"
+                  className="w-full h-14 rounded-2xl bg-[#111111] hover:bg-black text-white text-sm font-bold tracking-wider uppercase flex items-center justify-center gap-2 active:scale-[0.99] transition shadow-md shadow-black/10 mt-2"
                 >
                   {loginMutation.isPending ? (
                     <>
                       <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Signing in...</span>
+                      <span>Signing In...</span>
                     </>
                   ) : (
-                    <>
-                      <span>Sign In</span>
-                      <ArrowRight className="w-4 h-4" />
-                    </>
+                    <span>Log In</span>
                   )}
                 </button>
               </form>
             ) : (
               <div className="space-y-4">
-                <div>
-                  <label htmlFor="otp-email" className="block text-xs font-semibold text-[#334155] mb-1.5">
-                    Registered Email Address
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      id="otp-email"
-                      type="email"
-                      required
-                      disabled={otpSent && countdown > 0}
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@company.com"
-                      className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-4 text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white disabled:opacity-75 transition"
-                    />
+                {/* OTP Email Input */}
+                <div className="relative">
+                  <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                    <Mail className="w-5 h-5 stroke-[1.5]" />
                   </div>
+                  <input
+                    type="email"
+                    required
+                    disabled={otpSent && countdown > 0}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="REGISTERED EMAIL ADDRESS"
+                    className="w-full h-14 pl-12 pr-4 rounded-2xl bg-[#F0F2F5] text-sm text-[#111827] placeholder:text-[#9CA3AF] placeholder:font-medium placeholder:text-xs placeholder:tracking-wider focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] disabled:opacity-75 transition"
+                  />
                 </div>
 
                 {!otpSent ? (
@@ -556,7 +412,7 @@ export const LoginScreen: React.FC = () => {
                     type="button"
                     onClick={() => void handleSendOtp()}
                     disabled={sendOtpMutation.isPending || !email.trim()}
-                    className="w-full h-11 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.99] transition shadow-md shadow-blue-500/15"
+                    className="w-full h-14 rounded-2xl bg-[#111111] hover:bg-black text-white text-sm font-bold tracking-wider uppercase flex items-center justify-center gap-2 active:scale-[0.99] transition shadow-md shadow-black/10"
                   >
                     {sendOtpMutation.isPending ? (
                       <>
@@ -564,44 +420,37 @@ export const LoginScreen: React.FC = () => {
                         <span>Sending Code...</span>
                       </>
                     ) : (
-                      <>
-                        <span>Send Verification Code</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </>
+                      <span>Send OTP Code</span>
                     )}
                   </button>
                 ) : (
                   <form onSubmit={handleVerifyOtp} className="space-y-4">
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800 flex items-center gap-2.5">
+                    <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-800 flex items-center gap-2.5">
                       <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                       <span className="truncate">Code sent to <strong>{email}</strong></span>
                     </div>
 
-                    <div>
-                      <label htmlFor="otp-code" className="block text-xs font-semibold text-[#334155] mb-1.5">
-                        6-Digit Verification Code
-                      </label>
-                      <div className="relative">
-                        <KeyRound className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          id="otp-code"
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          autoFocus
-                          required
-                          value={otp}
-                          onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
-                          placeholder="• • • • • •"
-                          className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-4 text-base font-mono tracking-widest text-[#0F172A] placeholder:text-[#94A3B8] placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white transition text-center"
-                        />
+                    <div className="relative">
+                      <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                        <KeyRound className="w-5 h-5 stroke-[1.5]" />
                       </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        autoFocus
+                        required
+                        value={otp}
+                        onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                        placeholder="• • • • • •"
+                        className="w-full h-14 pl-12 pr-4 rounded-2xl bg-[#F0F2F5] text-base font-mono tracking-widest text-center text-[#111827] placeholder:text-[#9CA3AF] placeholder:tracking-normal focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] transition"
+                      />
                     </div>
 
                     <button
                       type="submit"
                       disabled={verifyOtpMutation.isPending || otp.length < 4}
-                      className="w-full h-11 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.99] transition shadow-md shadow-blue-500/15"
+                      className="w-full h-14 rounded-2xl bg-[#111111] hover:bg-black text-white text-sm font-bold tracking-wider uppercase flex items-center justify-center gap-2 active:scale-[0.99] transition shadow-md shadow-black/10"
                     >
                       {verifyOtpMutation.isPending ? (
                         <>
@@ -609,10 +458,7 @@ export const LoginScreen: React.FC = () => {
                           <span>Verifying...</span>
                         </>
                       ) : (
-                        <>
-                          <span>Verify &amp; Sign In</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </>
+                        <span>Verify &amp; Log In</span>
                       )}
                     </button>
 
@@ -623,7 +469,7 @@ export const LoginScreen: React.FC = () => {
                           setOtpSent(false);
                           setOtp('');
                         }}
-                        className="text-[#64748B] hover:text-[#0F172A] font-medium"
+                        className="text-[#6B7280] hover:text-[#111827] font-medium"
                       >
                         Change Email
                       </button>
@@ -631,7 +477,7 @@ export const LoginScreen: React.FC = () => {
                         type="button"
                         onClick={() => void handleSendOtp()}
                         disabled={countdown > 0 || sendOtpMutation.isPending}
-                        className="text-[#2563EB] hover:text-[#1D4ED8] font-semibold disabled:text-[#94A3B8]"
+                        className="text-[#111827] font-bold disabled:text-[#9CA3AF]"
                       >
                         {countdown > 0 ? `Resend in ${countdown}s` : 'Resend Code'}
                       </button>
@@ -640,244 +486,171 @@ export const LoginScreen: React.FC = () => {
                 )}
               </div>
             )}
-
-            {/* Divider */}
-            <div className="relative flex items-center justify-center my-4">
-              <div className="border-t border-[#E2E8F0] w-full" />
-              <span className="bg-white px-3 text-[11px] font-semibold text-[#94A3B8] uppercase tracking-wider absolute">
-                or
-              </span>
-            </div>
-
-            {/* Google Sign-In */}
-            <div className="space-y-2">
-              <div className="flex justify-center min-h-[44px] items-center">
-                <div ref={googleBtnContainerRef} className="w-full flex justify-center" />
-                {!googleReady && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const googleId = getGoogleId();
-                      if (googleId?.prompt) {
-                        googleId.prompt();
-                      } else if (nativeShell) {
-                        setCustomError('Google Sign-In in native APK requires signing in via Email & Password or OTP.');
-                      } else {
-                        setCustomError('Google Identity service is initializing. Please try again.');
-                      }
-                    }}
-                    disabled={isPending}
-                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-[#CBD5E1] bg-white hover:bg-[#F8FAFC] text-xs font-semibold text-[#334155] flex items-center justify-center gap-3 transition shadow-xs"
-                  >
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
-                      <path
-                        fill="#4285F4"
-                        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
-                      />
-                    </svg>
-                    <span>Sign in with Google</span>
-                  </button>
-                )}
-              </div>
-            </div>
           </div>
         )}
 
-        {/* SIGN UP VIEW (Webapp Parity Form) */}
+        {/* SIGN UP VIEW */}
         {authMode === 'signup' && (
-          <form onSubmit={handleSignupSubmit} className="space-y-3.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="signup-company" className="block text-xs font-semibold text-[#334155] mb-1">
-                  Company Name <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Building className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="signup-company"
-                    type="text"
-                    required
-                    value={signupForm.companyName}
-                    onChange={(e) => setSignupForm({ ...signupForm, companyName: e.target.value })}
-                    placeholder="Sendit Logistics"
-                    className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-3.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white transition"
-                  />
-                </div>
+          <form onSubmit={handleSignupSubmit} className="w-full space-y-3.5">
+            {/* Company Name */}
+            <div className="relative">
+              <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                <Building className="w-5 h-5 stroke-[1.5]" />
               </div>
-
-              <div>
-                <label htmlFor="signup-gstin" className="block text-xs font-semibold text-[#334155] mb-1">
-                  GSTIN Number (Optional)
-                </label>
-                <div className="relative">
-                  <FileText className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="signup-gstin"
-                    type="text"
-                    value={signupForm.gstin}
-                    onChange={(e) => setSignupForm({ ...signupForm, gstin: e.target.value.toUpperCase() })}
-                    placeholder="29AAAAA0000A1Z5"
-                    className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-3.5 text-xs uppercase font-mono text-[#0F172A] placeholder:text-[#94A3B8] placeholder:normal-case focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white transition"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="signup-name" className="block text-xs font-semibold text-[#334155] mb-1">
-                  Contact Person <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="signup-name"
-                    type="text"
-                    required
-                    value={signupForm.name}
-                    onChange={(e) => setSignupForm({ ...signupForm, name: e.target.value })}
-                    placeholder="Shiva Shankar"
-                    className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-3.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white transition"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="signup-phone" className="block text-xs font-semibold text-[#334155] mb-1">
-                  Phone Number <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Phone className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="signup-phone"
-                    type="tel"
-                    required
-                    value={signupForm.phoneNumber}
-                    onChange={(e) => setSignupForm({ ...signupForm, phoneNumber: e.target.value.replace(/[^\d+]/g, '') })}
-                    placeholder="9876543210"
-                    className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-3.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white transition"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="signup-email" className="block text-xs font-semibold text-[#334155] mb-1">
-                  Email (Login ID) <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="signup-email"
-                    type="email"
-                    required
-                    value={signupForm.email}
-                    onChange={(e) => setSignupForm({ ...signupForm, email: e.target.value.toLowerCase() })}
-                    placeholder="name@company.com"
-                    className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-3.5 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white transition"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="signup-pan" className="block text-xs font-semibold text-[#334155] mb-1">
-                  PAN Number (Optional)
-                </label>
-                <div className="relative">
-                  <CreditCard className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    id="signup-pan"
-                    type="text"
-                    maxLength={10}
-                    value={signupForm.panNumber}
-                    onChange={(e) => setSignupForm({ ...signupForm, panNumber: e.target.value.toUpperCase() })}
-                    placeholder="ABCDE1234F"
-                    className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-3.5 text-xs uppercase font-mono text-[#0F172A] placeholder:text-[#94A3B8] placeholder:normal-case focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white transition"
-                  />
-                </div>
-              </div>
+              <input
+                type="text"
+                required
+                value={signupForm.companyName}
+                onChange={(e) => setSignupForm({ ...signupForm, companyName: e.target.value })}
+                placeholder="COMPANY NAME *"
+                className="w-full h-13 pl-12 pr-4 rounded-2xl bg-[#F0F2F5] text-sm text-[#111827] placeholder:text-[#9CA3AF] placeholder:font-medium placeholder:text-xs placeholder:tracking-wider focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] transition"
+              />
             </div>
 
-            <div>
-              <label htmlFor="signup-password" className="block text-xs font-semibold text-[#334155] mb-1">
-                Password <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  id="signup-password"
-                  type={showSignupPassword ? 'text' : 'password'}
-                  required
-                  value={signupForm.password}
-                  onChange={(e) => setSignupForm({ ...signupForm, password: e.target.value })}
-                  placeholder="At least 6 characters"
-                  className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] pl-10 pr-11 text-xs text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] focus:bg-white transition"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowSignupPassword((prev) => !prev)}
-                  aria-label={showSignupPassword ? 'Hide password' : 'Show password'}
-                  className="min-h-[44px] min-w-[44px] flex items-center justify-center absolute right-0 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#0F172A]"
-                >
-                  {showSignupPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
+            {/* GSTIN (Optional) */}
+            <div className="relative">
+              <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                <FileText className="w-5 h-5 stroke-[1.5]" />
               </div>
+              <input
+                type="text"
+                value={signupForm.gstin}
+                onChange={(e) => setSignupForm({ ...signupForm, gstin: e.target.value.toUpperCase() })}
+                placeholder="GSTIN NUMBER (OPTIONAL)"
+                className="w-full h-13 pl-12 pr-4 rounded-2xl bg-[#F0F2F5] text-sm uppercase font-mono text-[#111827] placeholder:text-[#9CA3AF] placeholder:font-medium placeholder:text-xs placeholder:tracking-wider focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] transition"
+              />
             </div>
 
+            {/* Contact Person */}
+            <div className="relative">
+              <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                <User className="w-5 h-5 stroke-[1.5]" />
+              </div>
+              <input
+                type="text"
+                required
+                value={signupForm.name}
+                onChange={(e) => setSignupForm({ ...signupForm, name: e.target.value })}
+                placeholder="CONTACT PERSON NAME *"
+                className="w-full h-13 pl-12 pr-4 rounded-2xl bg-[#F0F2F5] text-sm text-[#111827] placeholder:text-[#9CA3AF] placeholder:font-medium placeholder:text-xs placeholder:tracking-wider focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] transition"
+              />
+            </div>
+
+            {/* Phone Number */}
+            <div className="relative">
+              <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                <Phone className="w-5 h-5 stroke-[1.5]" />
+              </div>
+              <input
+                type="tel"
+                required
+                value={signupForm.phoneNumber}
+                onChange={(e) => setSignupForm({ ...signupForm, phoneNumber: e.target.value.replace(/[^\d+]/g, '') })}
+                placeholder="PHONE NUMBER *"
+                className="w-full h-13 pl-12 pr-4 rounded-2xl bg-[#F0F2F5] text-sm text-[#111827] placeholder:text-[#9CA3AF] placeholder:font-medium placeholder:text-xs placeholder:tracking-wider focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] transition"
+              />
+            </div>
+
+            {/* Email (Login ID) */}
+            <div className="relative">
+              <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                <Mail className="w-5 h-5 stroke-[1.5]" />
+              </div>
+              <input
+                type="email"
+                required
+                value={signupForm.email}
+                onChange={(e) => setSignupForm({ ...signupForm, email: e.target.value.toLowerCase() })}
+                placeholder="EMAIL (LOGIN ID) *"
+                className="w-full h-13 pl-12 pr-4 rounded-2xl bg-[#F0F2F5] text-sm text-[#111827] placeholder:text-[#9CA3AF] placeholder:font-medium placeholder:text-xs placeholder:tracking-wider focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] transition"
+              />
+            </div>
+
+            {/* Password */}
+            <div className="relative">
+              <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                <Lock className="w-5 h-5 stroke-[1.5]" />
+              </div>
+              <input
+                type={showSignupPassword ? 'text' : 'password'}
+                required
+                value={signupForm.password}
+                onChange={(e) => setSignupForm({ ...signupForm, password: e.target.value })}
+                placeholder="PASSWORD (MIN 6 CHARS) *"
+                className="w-full h-13 pl-12 pr-12 rounded-2xl bg-[#F0F2F5] text-sm text-[#111827] placeholder:text-[#9CA3AF] placeholder:font-medium placeholder:text-xs placeholder:tracking-wider focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] transition"
+              />
+              <button
+                type="button"
+                onClick={() => setShowSignupPassword((prev) => !prev)}
+                aria-label={showSignupPassword ? 'Hide password' : 'Show password'}
+                className="min-h-[44px] min-w-[44px] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 text-[#9CA3AF] hover:text-[#111827]"
+              >
+                {showSignupPassword ? (
+                  <EyeOff className="w-5 h-5 stroke-[1.5]" />
+                ) : (
+                  <Eye className="w-5 h-5 stroke-[1.5]" />
+                )}
+              </button>
+            </div>
+
+            {/* PAN Number (Optional) */}
+            <div className="relative">
+              <div className="absolute left-4 top-1/2 -translate-y-1/2 text-[#9CA3AF]">
+                <CreditCard className="w-5 h-5 stroke-[1.5]" />
+              </div>
+              <input
+                type="text"
+                maxLength={10}
+                value={signupForm.panNumber}
+                onChange={(e) => setSignupForm({ ...signupForm, panNumber: e.target.value.toUpperCase() })}
+                placeholder="PAN NUMBER (OPTIONAL)"
+                className="w-full h-13 pl-12 pr-4 rounded-2xl bg-[#F0F2F5] text-sm uppercase font-mono text-[#111827] placeholder:text-[#9CA3AF] placeholder:font-medium placeholder:text-xs placeholder:tracking-wider focus:outline-none focus:ring-2 focus:ring-[#111827]/10 focus:bg-[#EAECEF] transition"
+              />
+            </div>
+
+            {/* Sign Up Button */}
             <button
               type="submit"
               disabled={signupMutation.isPending}
-              className="w-full h-11 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-sm flex items-center justify-center gap-2 disabled:opacity-60 active:scale-[0.99] transition shadow-md shadow-blue-500/15 mt-2"
+              className="w-full h-14 rounded-2xl bg-[#111111] hover:bg-black text-white text-sm font-bold tracking-wider uppercase flex items-center justify-center gap-2 active:scale-[0.99] transition shadow-md shadow-black/10 mt-3"
             >
               {signupMutation.isPending ? (
                 <>
                   <RefreshCw className="w-4 h-4 animate-spin" />
-                  <span>Registering Merchant...</span>
+                  <span>Registering...</span>
                 </>
               ) : (
-                <>
-                  <span>Create Merchant Account</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
+                <span>Sign Up</span>
               )}
             </button>
           </form>
         )}
 
-        {/* FORGOT PASSWORD VIEW (Webapp Parity Guidance & Instant OTP Bypass) */}
+        {/* FORGOT PASSWORD VIEW */}
         {authMode === 'forgot' && (
-          <div className="space-y-4">
+          <div className="w-full space-y-4">
             <div className="rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-xs text-amber-900 space-y-2">
               <div className="flex items-start gap-2.5">
                 <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-semibold text-sm text-slate-900">Contact your Administrator</p>
+                  <p className="font-semibold text-sm text-slate-900">Contact Your Administrator</p>
                   <p className="mt-1 leading-relaxed text-slate-700">
-                    For accounts that sign in directly with email and password, password resets are handled directly by your admin in the SwiftShip admin panel.
+                    For accounts that sign in directly with email and password, password resets are handled directly by your admin in the SwiftShip panel.
                   </p>
                   <p className="mt-2 text-[11px] font-medium text-slate-600">
-                    Support Contact: <a href="mailto:office@sendit.co.in" className="text-[#2563EB] underline font-semibold">office@sendit.co.in</a>
+                    Admin Support: <a href="mailto:office@sendit.co.in" className="text-[#111827] underline font-bold">office@sendit.co.in</a>
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="rounded-2xl border border-blue-200 bg-blue-50/70 p-4 text-xs text-slate-800 space-y-3">
+            <div className="rounded-2xl border border-slate-200 bg-[#F9FAFB] p-4 text-xs text-slate-800 space-y-3">
               <div className="flex items-start gap-2.5">
-                <Send className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5" />
+                <Send className="w-4 h-4 text-[#111827] shrink-0 mt-0.5" />
                 <div>
                   <p className="font-semibold text-slate-900">Instant Access via OTP Login</p>
                   <p className="mt-1 text-slate-600 leading-relaxed">
-                    You don’t need to wait for a password reset. You can sign in immediately using a one-time verification code sent to your registered email.
+                    You can log in without a password right now using a 6-digit verification code sent to your registered email.
                   </p>
                 </div>
               </div>
@@ -892,7 +665,7 @@ export const LoginScreen: React.FC = () => {
                     void handleSendOtp(email);
                   }
                 }}
-                className="w-full h-11 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[#1D4ED8] transition shadow-sm"
+                className="w-full h-12 rounded-2xl bg-[#111111] hover:bg-black text-white text-xs font-bold tracking-wider uppercase flex items-center justify-center gap-2 transition shadow-sm"
               >
                 <KeyRound className="w-4 h-4" />
                 <span>{email.trim() ? `Send OTP to ${email}` : 'Sign In via OTP Instead'}</span>
@@ -906,17 +679,45 @@ export const LoginScreen: React.FC = () => {
                 setActiveTab('password');
                 setCustomError(null);
               }}
-              className="w-full h-11 rounded-xl border border-[#CBD5E1] bg-white text-[#334155] font-semibold text-xs flex items-center justify-center hover:bg-[#F8FAFC]"
+              className="w-full h-12 rounded-2xl border border-[#E5E7EB] bg-white text-[#111827] font-semibold text-xs flex items-center justify-center hover:bg-[#F9FAFB]"
             >
-              Return to Password Login
+              Back to Login
             </button>
           </div>
         )}
+      </div>
 
-        {/* Footer info */}
-        <p className="text-center text-[10px] text-[#94A3B8] mt-6 leading-relaxed">
-          By continuing, you agree to SwiftShip Merchant Terms of Service &amp; Privacy Policy.
-        </p>
+      {/* Bottom Switcher */}
+      <div className="mt-8 text-center">
+        {authMode === 'signin' ? (
+          <p className="text-xs text-[#6B7280]">
+            Don't have an account?{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('signup');
+                setCustomError(null);
+              }}
+              className="font-bold text-[#111827] hover:underline ml-1"
+            >
+              Sign Up
+            </button>
+          </p>
+        ) : (
+          <p className="text-xs text-[#6B7280]">
+            Already have an account?{' '}
+            <button
+              type="button"
+              onClick={() => {
+                setAuthMode('signin');
+                setCustomError(null);
+              }}
+              className="font-bold text-[#111827] hover:underline ml-1"
+            >
+              Log In
+            </button>
+          </p>
+        )}
       </div>
     </div>
   );

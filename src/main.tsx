@@ -16,4 +16,14 @@ if (isCapacitorNative()) {
   registerSW({ immediate: true });
 }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('error', (event) => {
+    console.error('Global APK error caught:', event.error || event.message);
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    console.error('Unhandled APK promise rejection:', event.reason);
+  });
+}
+
 createRoot(document.getElementById('root')!).render(<App />);
+

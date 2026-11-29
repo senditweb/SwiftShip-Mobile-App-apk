@@ -3,11 +3,8 @@
   "appName": "SwiftshipMobile",
   "webDir": "dist",
   "server": {
-    "url": "https://m.swiftship.sendit.co.in",
-    "cleartext": false,
     "androidScheme": "https",
     "allowNavigation": [
-      "m.swiftship.sendit.co.in",
       "app.swiftship.sendit.co.in",
       "*.sendit.co.in",
       "*.razorpay.com"

@@ -111,6 +111,54 @@ export function useGoogleLoginMutation() {
   });
 }
 
+export interface MerchantSignupPayload {
+  name: string;
+  email: string;
+  password: string;
+  phoneNumber: string;
+  companyName: string;
+  gstin?: string | null;
+  panNumber?: string | null;
+}
+
+export function useSignupMutation() {
+  const login = useAuth((s) => s.login);
+
+  return useMutation({
+    mutationFn: async (payload: MerchantSignupPayload) => {
+      const res = await api.post('/api/auth/register-merchant', {
+        name: payload.name.trim(),
+        email: payload.email.trim().toLowerCase(),
+        password: payload.password,
+        phoneNumber: payload.phoneNumber.trim(),
+        companyName: payload.companyName.trim(),
+        gstin: payload.gstin?.trim() || null,
+        panNumber: payload.panNumber?.trim() ? payload.panNumber.trim().toUpperCase() : null,
+      });
+      const raw = (res.data ?? {}) as Record<string, unknown>;
+      const token = String(raw.token ?? raw.accessToken ?? raw.jwt ?? '');
+      if (token) {
+        const session = extractAuthSession(raw, payload.email);
+        login(session);
+        return { session, autoLoggedIn: true };
+      }
+      return { registeredUser: raw, autoLoggedIn: false };
+    },
+  });
+}
+
+export function useForgotPasswordMutation() {
+  return useMutation({
+    mutationFn: async ({ email }: { email: string }) => {
+      // Proactively support admin request or OTP redirect
+      const res = await api.post('/api/auth/send-otp', {
+        email: email.trim().toLowerCase(),
+      });
+      return res.data;
+    },
+  });
+}
+
 export function useOrders() {
   const token = useAuth((s) => s.token);
   return useQuery<Order[]>({

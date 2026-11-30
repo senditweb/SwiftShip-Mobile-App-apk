@@ -6,6 +6,7 @@ import {
   isNetworkOrUnstableError,
   useOfflineOrderQueue,
 } from '../lib/offline-order-queue';
+import { saveOrderGstRate } from '../lib/order-gst-store';
 import { useOnlineStatus } from './useOnlineStatus';
 
 let activeSyncPromise: Promise<{ syncedCount: number; failedCount: number }> | null = null;
@@ -54,7 +55,18 @@ export async function syncOfflineOrders(options?: {
         useOfflineOrderQueue.getState().updateStatus(draft.id, 'SYNCING', undefined);
 
         try {
-          await api.post('/api/orders', draft.payload);
+          const res = await api.post('/api/orders', draft.payload);
+          const createdRaw = ((res.data as Record<string, unknown>)?.data ?? res.data ?? {}) as Record<string, unknown>;
+          if (typeof draft.form.gstRate === 'number') {
+            saveOrderGstRate(
+              targetUserId,
+              {
+                orderId: createdRaw.id ? String(createdRaw.id) : undefined,
+                orderNumber: createdRaw.orderNumber ? String(createdRaw.orderNumber) : undefined,
+              },
+              draft.form.gstRate
+            );
+          }
           useOfflineOrderQueue.getState().removeItem(draft.id);
           syncedCount += 1;
         } catch (err) {

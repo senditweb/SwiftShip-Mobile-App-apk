@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { create } from 'zustand';
 import type { CreateOrderInput } from '../hooks/useOrders';
+import type { GstPricingMode } from './order-gst-store';
 import type { OrderItem, PaymentMethod } from './types';
 
 export type DraftOrderStatus = 'DRAFT' | 'QUEUED' | 'SYNCING' | 'FAILED';
@@ -18,6 +19,8 @@ export interface OfflineOrderFormSnapshot {
   customOrderAmount: string;
   customWeight: string;
   codAmount: string;
+  gstRate?: number;
+  gstMode?: GstPricingMode;
 }
 
 export interface OfflineOrderDraft {

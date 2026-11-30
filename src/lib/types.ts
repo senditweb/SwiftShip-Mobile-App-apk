@@ -76,6 +76,7 @@ export interface Order {
   freightCharge: number;
   codAmount: number;
   orderAmount: number;
+  gstRate?: number;
   weight: number;
   length?: number;
   width?: number;

@@ -210,6 +210,10 @@ export function mapOrder(raw: unknown): Order {
     freightCharge: readNum(r, ['freightCharge', 'shippingCharge', 'freight', 'courierCharge'], 0),
     codAmount: readNum(r, ['codAmount', 'codValue', 'collectableAmount'], 0),
     orderAmount: readNum(r, ['orderAmount', 'totalAmount', 'invoiceAmount', 'amount'], 0),
+    gstRate:
+      r.gstRate !== undefined || r.taxRate !== undefined || r.gstPercent !== undefined
+        ? readNum(r, ['gstRate', 'taxRate', 'gstPercent'], 18)
+        : undefined,
     weight: readNum(r, ['weight', 'deadWeight', 'packageWeight', 'weightKg'], 0.5),
     length: readNum(r, ['length', 'lengthCm'], 10),
     width: readNum(r, ['width', 'widthCm'], 10),
@@ -658,16 +662,21 @@ export function normalizePhone(phone?: string | null): string {
 
 export function calculateGstBreakdown(taxableAmount: number, rate = 0.18) {
   const safe = Number.isFinite(taxableAmount) ? Math.max(0, taxableAmount) : 0;
-  const baseAmount = Number((safe / (1 + rate)).toFixed(2));
+  const safeRate = Number.isFinite(rate) ? Math.max(0, rate) : 0.18;
+  const baseAmount = safeRate === 0 ? Number(safe.toFixed(2)) : Number((safe / (1 + safeRate)).toFixed(2));
   const totalTax = Number((safe - baseAmount).toFixed(2));
   const cgst = Number((totalTax / 2).toFixed(2));
   const sgst = Number((totalTax - cgst).toFixed(2));
+  const ratePercent = Number((safeRate * 100).toFixed(2));
+  const halfRatePercent = Number((ratePercent / 2).toFixed(2));
   return {
     baseAmount,
     cgst,
     sgst,
     totalTax,
     grandTotal: Number(safe.toFixed(2)),
+    ratePercent,
+    halfRatePercent,
   };
 }
 

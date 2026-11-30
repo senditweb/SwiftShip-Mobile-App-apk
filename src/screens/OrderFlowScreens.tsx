@@ -63,6 +63,13 @@ import {
   type OfflineOrderDraft,
   type OfflineOrderFormSnapshot,
 } from '../lib/offline-order-queue';
+import { loadLabelPrefs } from '../lib/label-prefs';
+import {
+  GST_RATE_OPTIONS,
+  resolveOrderGstRate,
+  saveOrderGstRate,
+  type GstPricingMode,
+} from '../lib/order-gst-store';
 import { buildOrdersDocumentPdf, type PdfGenerationResult } from '../lib/pdf-generator';
 import { useAppRouter } from '../lib/router';
 import { loadLocalProfile, mergeWarehouses, useWarehouses } from '../lib/warehouse-store';
@@ -70,7 +77,7 @@ import type { OrderItem, PaymentMethod } from '../lib/types';
 
 export const OrderDetailScreen: React.FC<{ id: string }> = ({ id }) => {
   const { navigate } = useAppRouter();
-  const { role } = useAuth();
+  const { role, userId } = useAuth();
   const ordersQuery = useOrders();
   const orderQuery = useOrder(id);
   const cachedOrder = useMemo(
@@ -349,7 +356,7 @@ export const OrderDetailScreen: React.FC<{ id: string }> = ({ id }) => {
           className="h-12 rounded-xl border border-[#E5E7EB] bg-white text-[#111827] text-sm font-semibold flex items-center justify-center gap-2 hover:bg-[#F5F6FA]"
         >
           <FileText className="w-4 h-4 text-[#3B82F6]" />
-          GST Invoice (18%)
+          GST Invoice ({resolveOrderGstRate(order, userId)}%)
         </button>
 
         {isActive(order.status) && !isRTO(order.status) && (
@@ -453,6 +460,8 @@ export const CreateShipmentScreen: React.FC<{ initialDraftId?: string }> = ({ in
   );
   const [customWeight, setCustomWeight] = useState(initialSource?.customWeight ?? '');
   const [codAmount, setCodAmount] = useState(initialSource?.codAmount ?? '');
+  const [gstRate, setGstRate] = useState<number>(initialSource?.gstRate ?? 18);
+  const [gstMode, setGstMode] = useState<GstPricingMode>(initialSource?.gstMode ?? 'INCLUSIVE');
 
   const applySnapshot = (snap: OfflineOrderFormSnapshot) => {
     setPaymentMethod(snap.paymentMethod ?? 'PREPAID');
@@ -471,6 +480,8 @@ export const CreateShipmentScreen: React.FC<{ initialDraftId?: string }> = ({ in
     setCustomOrderAmount(snap.customOrderAmount ?? '');
     setCustomWeight(snap.customWeight ?? '');
     setCodAmount(snap.codAmount ?? '');
+    setGstRate(typeof snap.gstRate === 'number' ? snap.gstRate : 18);
+    setGstMode(snap.gstMode ?? 'INCLUSIVE');
   };
 
   useEffect(() => {
@@ -499,6 +510,8 @@ export const CreateShipmentScreen: React.FC<{ initialDraftId?: string }> = ({ in
     setCustomOrderAmount('');
     setCustomWeight('');
     setCodAmount('');
+    setGstRate(18);
+    setGstMode('INCLUSIVE');
     clearWorkingDraft(userId);
   };
 
@@ -531,6 +544,8 @@ export const CreateShipmentScreen: React.FC<{ initialDraftId?: string }> = ({ in
       customOrderAmount,
       customWeight,
       codAmount,
+      gstRate,
+      gstMode,
     });
   }, [
     activeDraftId,
@@ -547,6 +562,8 @@ export const CreateShipmentScreen: React.FC<{ initialDraftId?: string }> = ({ in
     customOrderAmount,
     customWeight,
     codAmount,
+    gstRate,
+    gstMode,
   ]);
 
   const computedAmount = items.reduce((sum, item) => sum + (Number(item.price) || 0) * (Number(item.quantity) || 1), 0);
@@ -555,7 +572,12 @@ export const CreateShipmentScreen: React.FC<{ initialDraftId?: string }> = ({ in
   );
   const totalQuantity = items.reduce((sum, item) => sum + (Number(item.quantity) || 1), 0);
 
-  const effectiveAmount = customOrderAmount !== '' ? Number(customOrderAmount) || 0 : computedAmount;
+  const rawOrderAmount = customOrderAmount !== '' ? Number(customOrderAmount) || 0 : computedAmount;
+  const effectiveAmount =
+    gstMode === 'EXCLUSIVE' && gstRate > 0
+      ? Number((rawOrderAmount * (1 + gstRate / 100)).toFixed(2))
+      : rawOrderAmount;
+  const gstPreview = calculateGstBreakdown(effectiveAmount, gstRate / 100);
   const effectiveWeight = customWeight !== '' ? Number(customWeight) || 0.5 : Math.max(0.1, computedWeight);
 
   const updateItem = (index: number, patch: Partial<OrderItem>) => {
@@ -619,6 +641,8 @@ export const CreateShipmentScreen: React.FC<{ initialDraftId?: string }> = ({ in
       customOrderAmount,
       customWeight,
       codAmount,
+      gstRate,
+      gstMode,
     };
 
     const payload: CreateOrderInput = {
@@ -696,6 +720,11 @@ export const CreateShipmentScreen: React.FC<{ initialDraftId?: string }> = ({ in
 
     try {
       const created = await createOrder.mutateAsync(payload);
+      saveOrderGstRate(
+        userId,
+        { orderId: created.id, orderNumber: created.orderNumber },
+        gstRate
+      );
       if (activeDraftId) {
         removeDraftItem(activeDraftId);
       }
@@ -1083,7 +1112,7 @@ export const CreateShipmentScreen: React.FC<{ initialDraftId?: string }> = ({ in
           </div>
           <div>
             <label className="block text-xs font-medium text-[#111827] mb-1">
-              Order Total (₹)
+              {gstMode === 'EXCLUSIVE' && gstRate > 0 ? 'Base Order Value (₹)' : 'Order Total (₹)'}
             </label>
             <input
               required
@@ -1108,6 +1137,56 @@ export const CreateShipmentScreen: React.FC<{ initialDraftId?: string }> = ({ in
               />
             </div>
           )}
+        </div>
+
+        <div className="pt-3 border-t border-[#E5E7EB] space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[#111827]">GST Rate (Tax Invoice)</span>
+            <div className="inline-flex rounded-lg bg-[#F5F6FA] border border-[#E5E7EB] p-0.5">
+              {(
+                [
+                  { id: 'INCLUSIVE', label: 'GST Inclusive' },
+                  { id: 'EXCLUSIVE', label: 'Add GST (+Extra)' },
+                ] as { id: GstPricingMode; label: string }[]
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setGstMode(m.id)}
+                  className={`min-h-[30px] px-2.5 rounded-md text-[11px] font-semibold transition ${
+                    gstMode === m.id ? 'bg-white text-[#111827] shadow-2xs' : 'text-[#6B7280] hover:text-[#111827]'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-5 gap-1.5">
+            {GST_RATE_OPTIONS.map((rate) => (
+              <button
+                key={rate}
+                type="button"
+                onClick={() => setGstRate(rate)}
+                className={`min-h-[40px] rounded-xl border text-xs font-semibold transition ${
+                  gstRate === rate
+                    ? 'border-[#3B82F6] bg-[#3B82F6] text-white'
+                    : 'border-[#E5E7EB] bg-[#F5F6FA] text-[#111827] hover:bg-white'
+                }`}
+              >
+                {rate === 0 ? '0% Exempt' : `${rate}%`}
+              </button>
+            ))}
+          </div>
+
+          <p className="text-[11px] text-[#6B7280] tabular-nums">
+            Taxable Base: <span className="font-mono font-semibold text-[#111827]">{formatCurrency(gstPreview.baseAmount)}</span>
+            {' · '}
+            GST ({gstPreview.ratePercent}%): <span className="font-mono font-semibold text-[#111827]">{formatCurrency(gstPreview.totalTax)}</span>
+            {' · '}
+            Final Total: <span className="font-mono font-semibold text-[#111827]">{formatCurrency(gstPreview.grandTotal)}</span>
+          </p>
         </div>
       </div>
 
@@ -1279,6 +1358,7 @@ export const LabelPickupScreen: React.FC<{ initialOrderId?: string }> = ({ initi
     [pickupQuery.data, localWarehouses]
   );
   const sellerProfile = profileQuery.data ?? loadLocalProfile(userId);
+  const labelPrefs = useMemo(() => loadLabelPrefs(userId), [userId]);
   const defaultWarehouse = warehouses.find((w) => w.isDefault)?.name || warehouses[0]?.name || 'Primary Warehouse';
   const [selectedOrderId, setSelectedOrderId] = useState(initialOrderId ?? '');
   const [docMode, setDocMode] = useState<DocumentPrintMode>('clubbed');
@@ -1323,6 +1403,8 @@ export const LabelPickupScreen: React.FC<{ initialOrderId?: string }> = ({ initi
       companyName,
       sellerProfile,
       warehouses,
+      labelPrefs,
+      userId,
     });
     setGeneratedPdf(result);
     try {
@@ -1451,6 +1533,7 @@ export const LabelPickupScreen: React.FC<{ initialOrderId?: string }> = ({ initi
                 mode={docMode}
                 sellerProfile={sellerProfile}
                 warehouse={matchedWh}
+                labelPrefs={labelPrefs}
               />
             )}
           </div>
@@ -1533,6 +1616,13 @@ export const InvoiceScreen: React.FC<{ id: string }> = ({ id }) => {
     [pickupQuery.data, localWarehouses]
   );
   const sellerProfile = profileQuery.data ?? loadLocalProfile(userId);
+  const [selectedGstRate, setSelectedGstRate] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (orderQuery.data) {
+      setSelectedGstRate(resolveOrderGstRate(orderQuery.data, userId));
+    }
+  }, [orderQuery.data, userId]);
 
   if (orderQuery.isLoading) {
     return <div className="p-6 rounded-2xl bg-white border border-[#E5E7EB] text-sm text-[#6B7280]">Loading invoice...</div>;
@@ -1547,7 +1637,10 @@ export const InvoiceScreen: React.FC<{ id: string }> = ({ id }) => {
   }
 
   const order = orderQuery.data;
-  const gst = calculateGstBreakdown(order.orderAmount);
+  const activeGstRate =
+    selectedGstRate !== null ? selectedGstRate : resolveOrderGstRate(order, userId);
+  const gstDecimal = activeGstRate / 100;
+  const gst = calculateGstBreakdown(order.orderAmount, gstDecimal);
   const matchedWh =
     warehouses.find((w) => w.name.toLowerCase() === (order.pickupLocation || '').toLowerCase()) ??
     warehouses.find((w) => w.isDefault) ??
@@ -1566,10 +1659,17 @@ export const InvoiceScreen: React.FC<{ id: string }> = ({ id }) => {
   const receiverState = (order.receiverState || '').trim().toLowerCase();
   const isInterState = Boolean(sellerState && receiverState && sellerState !== receiverState);
 
+  const handleGstRateChange = (rate: number) => {
+    setSelectedGstRate(rate);
+    saveOrderGstRate(userId, { orderId: order.id, orderNumber: order.orderNumber }, rate);
+  };
+
   return (
     <div className="space-y-4 max-w-2xl">
-      <div className="flex items-center justify-between print:hidden">
-        <h1 className="font-display text-2xl font-bold text-[#111827] tracking-tight">GST Tax Invoice</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+        <h1 className="font-display text-2xl font-bold text-[#111827] tracking-tight">
+          {gst.ratePercent === 0 ? 'Bill of Supply (0% GST)' : 'GST Tax Invoice'}
+        </h1>
         <button
           type="button"
           onClick={() => {
@@ -1578,6 +1678,8 @@ export const InvoiceScreen: React.FC<{ id: string }> = ({ id }) => {
               companyName,
               sellerProfile,
               warehouses,
+              userId,
+              gstRatePercent: activeGstRate,
             });
             try {
               window.print();
@@ -1593,13 +1695,40 @@ export const InvoiceScreen: React.FC<{ id: string }> = ({ id }) => {
         </button>
       </div>
 
+      <div className="rounded-2xl bg-white border border-[#E5E7EB] p-4 space-y-2 print:hidden">
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-medium text-[#111827]">Select GST Slab for this Invoice</span>
+          <span className="font-mono font-semibold text-[#3B82F6]">{activeGstRate}%</span>
+        </div>
+        <div className="grid grid-cols-5 gap-1.5">
+          {GST_RATE_OPTIONS.map((rate) => (
+            <button
+              key={rate}
+              type="button"
+              onClick={() => handleGstRateChange(rate)}
+              className={`min-h-[38px] rounded-xl border text-xs font-semibold transition ${
+                activeGstRate === rate
+                  ? 'border-[#3B82F6] bg-[#3B82F6] text-white'
+                  : 'border-[#E5E7EB] bg-[#F5F6FA] text-[#111827] hover:bg-white'
+              }`}
+            >
+              {rate === 0 ? '0% Nil' : `${rate}%`}
+            </button>
+          ))}
+        </div>
+      </div>
+
       <div className="rounded-2xl bg-white border border-[#E5E7EB] p-6 space-y-5 print:border-[#111827]">
         <div className="flex items-start justify-between border-b border-[#E5E7EB] pb-4 gap-4">
           <div>
             <p className="text-base font-bold text-[#111827]">{sellerName}</p>
             {sellerAddress ? <p className="text-xs text-[#6B7280] mt-0.5">{sellerAddress}</p> : null}
             <p className="text-xs text-[#6B7280] mt-0.5">
-              {sellerProfile?.gstNumber ? `GSTIN: ${sellerProfile.gstNumber}` : 'Tax Invoice · 18% GST Included'}
+              {sellerProfile?.gstNumber
+                ? `GSTIN: ${sellerProfile.gstNumber}`
+                : gst.ratePercent === 0
+                ? 'Bill of Supply · 0% GST Exempt'
+                : `Tax Invoice · ${gst.ratePercent}% GST Included`}
             </p>
           </div>
           <div className="text-right shrink-0">
@@ -1635,7 +1764,7 @@ export const InvoiceScreen: React.FC<{ id: string }> = ({ id }) => {
                   {it.name} × {it.quantity}
                 </span>
                 <span className="font-mono tabular-nums text-[#111827]">
-                  {formatCurrency((it.price * it.quantity) / 1.18)}
+                  {formatCurrency(calculateGstBreakdown(it.price * it.quantity, gstDecimal).baseAmount)}
                 </span>
               </div>
             ))
@@ -1648,19 +1777,24 @@ export const InvoiceScreen: React.FC<{ id: string }> = ({ id }) => {
               <span className="font-mono tabular-nums text-[#111827]">{formatCurrency(gst.baseAmount)}</span>
             </div>
           )}
-          {isInterState ? (
+          {gst.ratePercent === 0 ? (
             <div className="flex justify-between text-xs text-[#6B7280]">
-              <span>IGST (18%)</span>
+              <span>GST (Exempt / Nil)</span>
+              <span className="font-mono tabular-nums">{formatCurrency(0)}</span>
+            </div>
+          ) : isInterState ? (
+            <div className="flex justify-between text-xs text-[#6B7280]">
+              <span>IGST ({gst.ratePercent}%)</span>
               <span className="font-mono tabular-nums">{formatCurrency(gst.totalTax)}</span>
             </div>
           ) : (
             <>
               <div className="flex justify-between text-xs text-[#6B7280]">
-                <span>CGST (9%)</span>
+                <span>CGST ({gst.halfRatePercent}%)</span>
                 <span className="font-mono tabular-nums">{formatCurrency(gst.cgst)}</span>
               </div>
               <div className="flex justify-between text-xs text-[#6B7280]">
-                <span>SGST (9%)</span>
+                <span>SGST ({gst.halfRatePercent}%)</span>
                 <span className="font-mono tabular-nums">{formatCurrency(gst.sgst)}</span>
               </div>
             </>

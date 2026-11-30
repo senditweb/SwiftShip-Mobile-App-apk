@@ -1,6 +1,13 @@
 import { jsPDF } from 'jspdf';
 import type { DocumentPrintMode } from '../components/ShippingLabelCard';
+import { encodeCode128 } from './barcode';
+import {
+  DEFAULT_LABEL_PREFS,
+  maskPhoneNumber,
+  type LabelPrefsState,
+} from './label-prefs';
 import { calculateGstBreakdown, formatDate, isCOD } from './mappers';
+import { resolveOrderGstRate } from './order-gst-store';
 import type { MerchantProfile, Order, WarehouseLocation } from './types';
 
 function formatInrPlain(amount: number): string {
@@ -8,21 +15,26 @@ function formatInrPlain(amount: number): string {
   return `Rs. ${safe.toFixed(2)}`;
 }
 
-function drawBarcode(doc: jsPDF, seed: string, x: number, y: number, maxWidth: number, height: number) {
-  const clean = (seed || 'SWIFTSHIP').replace(/\s+/g, '');
-  const bars: Array<{ w: number; gap: number }> = [];
-  Array.from(clean).forEach((ch, idx) => {
-    const code = ch.charCodeAt(0);
-    bars.push({ w: ((code % 3) + 1) * 0.45, gap: (((code + idx) % 2) + 1) * 0.35 });
-    bars.push({ w: (((code >> 2) % 2) + 1) * 0.45, gap: 0.6 });
-  });
-  const totalWidth = bars.reduce((s, b) => s + b.w + b.gap, 0);
-  const scale = totalWidth > maxWidth ? maxWidth / totalWidth : 1;
-  let cursor = x + Math.max(0, (maxWidth - totalWidth * scale) / 2);
+function drawCode128Barcode(
+  doc: jsPDF,
+  value: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  height: number
+) {
+  const encoded = encodeCode128(value);
+  const moduleWidth = maxWidth / encoded.totalModules;
+  const renderedWidth = encoded.totalModules * moduleWidth;
+  const originX = x + Math.max(0, (maxWidth - renderedWidth) / 2);
+
+  // Pure white quiet-zone background for crisp optical scanning
+  doc.setFillColor(255, 255, 255);
+  doc.rect(originX, y, renderedWidth, height, 'F');
+
   doc.setFillColor(17, 24, 39);
-  for (const b of bars) {
-    doc.rect(cursor, y, b.w * scale, height, 'F');
-    cursor += (b.w + b.gap) * scale;
+  for (const bar of encoded.bars) {
+    doc.rect(originX + bar.x * moduleWidth, y, bar.w * moduleWidth, height, 'F');
   }
 }
 
@@ -32,6 +44,8 @@ function drawLabelBlock(
   sellerName: string,
   sellerAddress: string,
   sellerPhone: string,
+  supportEmail: string,
+  prefs: LabelPrefsState,
   x: number,
   y: number,
   width: number
@@ -44,30 +58,46 @@ function drawLabelBlock(
   doc.setLineWidth(0.5);
 
   const cod = isCOD(order.paymentMethod);
+  const courierName = (order.courierPartner || 'SWIFTSHIP EXPRESS').trim();
+  const hasAwb = Boolean(order.awbNumber && order.awbNumber.trim());
+  const primaryCode = (order.awbNumber || order.orderNumber || 'SWIFTSHIP').replace(/\s+/g, '');
+  const orderCode = (order.orderNumber || order.id || 'ORDER').replace(/\s+/g, '');
 
-  // Header
+  // Header: Courier Name + Destination Routing Pin | COD / PREPAID
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(17, 24, 39);
-  doc.text((order.courierPartner || 'SWIFTSHIP EXPRESS').toUpperCase(), x + pad, cy + 3);
+  doc.text(courierName.toUpperCase(), x + pad, cy + 3);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.text(`Order: ${order.orderNumber}${order.awbNumber ? `  |  AWB: ${order.awbNumber}` : ''}`, x + pad, cy + 7.5);
+  doc.setFontSize(7.8);
+  const destPinLine = [
+    order.receiverPincode ? `DEST PIN: ${order.receiverPincode}` : '',
+    formatDate(order.createdAt),
+  ]
+    .filter(Boolean)
+    .join('  |  ');
+  doc.text(destPinLine, x + pad, cy + 7.4);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
+  doc.setFontSize(10.5);
   doc.text(cod ? 'COD' : 'PREPAID', x + width - pad, cy + 3, { align: 'right' });
   if (cod) {
     doc.setFontSize(8);
-    doc.text(`Collect ${formatInrPlain(order.codAmount || order.orderAmount)}`, x + width - pad, cy + 7.5, { align: 'right' });
+    doc.text(`Collect ${formatInrPlain(order.codAmount || order.orderAmount)}`, x + width - pad, cy + 7.4, {
+      align: 'right',
+    });
+  } else if (prefs.displayOrderValue) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.text(`Val: ${formatInrPlain(order.orderAmount)}`, x + width - pad, cy + 7.4, { align: 'right' });
   }
 
   cy += 10.5;
   doc.line(x + pad, cy, x + width - pad, cy);
   cy += 4;
 
-  // Two columns: Deliver To & Ship From
+  // Two columns: Deliver To & Ship From (RTO)
   const colW = innerW * 0.52;
   const rightX = x + pad + colW + 4;
   const rightW = innerW - colW - 4;
@@ -76,61 +106,136 @@ function drawLabelBlock(
   doc.setFontSize(7);
   doc.setTextColor(107, 114, 128);
   doc.text('DELIVER TO', x + pad, cy);
-  doc.text('SHIP FROM (RETURN ADDRESS)', rightX, cy);
-  cy += 4;
+  doc.text('SHIP FROM (RTO ADDRESS)', rightX, cy);
+  cy += 3.8;
+
+  const buyerPhoneText = prefs.hideCustomerPhone
+    ? maskPhoneNumber(order.receiverPhone)
+    : order.receiverPhone || '-';
+  const shipperPhoneText = !prefs.displayShipperPhone
+    ? ''
+    : prefs.hideShipperPhone
+    ? maskPhoneNumber(sellerPhone)
+    : sellerPhone;
 
   doc.setTextColor(17, 24, 39);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9);
+  doc.setFontSize(8.8);
   doc.text(order.receiverName || 'Customer', x + pad, cy);
   doc.setFontSize(8);
   doc.text(sellerName, rightX, cy);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.8);
+  doc.setFontSize(7.6);
   const toAddr = [
     order.receiverAddress || 'Address on file',
     [order.receiverCity, order.receiverState, order.receiverPincode].filter(Boolean).join(', '),
-    `Ph: ${order.receiverPhone || '-'}`,
+    `Ph: ${buyerPhoneText}`,
   ].join('\n');
-  const fromAddr = [sellerAddress, sellerPhone ? `Ph: ${sellerPhone}` : ''].filter(Boolean).join('\n');
+  const fromAddr = [
+    sellerAddress,
+    shipperPhoneText ? `Ph: ${shipperPhoneText}` : '',
+    prefs.displaySupportInfo && supportEmail ? `Support: ${supportEmail}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   const toLines = doc.splitTextToSize(toAddr, colW) as string[];
   const fromLines = doc.splitTextToSize(fromAddr, rightW) as string[];
-  doc.text(toLines, x + pad, cy + 3.8);
-  doc.text(fromLines, rightX, cy + 3.8);
+  doc.text(toLines, x + pad, cy + 3.6);
+  doc.text(fromLines, rightX, cy + 3.6);
 
-  const addrHeight = Math.max(toLines.length, fromLines.length) * 3.6 + 5;
+  const addrHeight = Math.max(toLines.length, fromLines.length) * 3.4 + 4.8;
   cy += addrHeight;
+
+  doc.setDrawColor(17, 24, 39);
+  doc.setLineWidth(0.35);
+  doc.line(x + pad, cy, x + width - pad, cy);
+  cy += 3.5;
+
+  // Primary Scannable Code 128 AWB Barcode + Courier Name alongside AWB
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(7.8);
+  doc.setTextColor(17, 24, 39);
+  doc.text(courierName.toUpperCase(), x + pad, cy);
+  doc.setFont('courier', 'bold');
+  doc.text(hasAwb ? `AWB: ${primaryCode}` : `ORDER REF: ${primaryCode}`, x + width - pad, cy, {
+    align: 'right',
+  });
+  cy += 2;
+
+  drawCode128Barcode(doc, primaryCode, x + pad + 2, cy, innerW - 4, 12);
+  cy += 15.2;
+
+  doc.setFont('courier', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(17, 24, 39);
+  doc.text(
+    `${courierName.toUpperCase()}  |  ${hasAwb ? `AWB: ${primaryCode}` : `ORD: ${primaryCode}`}`,
+    x + width / 2,
+    cy,
+    { align: 'center' }
+  );
+  cy += 3;
 
   doc.setDrawColor(229, 231, 235);
   doc.line(x + pad, cy, x + width - pad, cy);
-  cy += 3;
+  cy += 3.8;
 
-  // Barcode
-  const barcodeSeed = (order.awbNumber || order.orderNumber || 'SWIFTSHIP').replace(/\s+/g, '');
-  drawBarcode(doc, barcodeSeed, x + pad + 4, cy, innerW - 8, 11);
-  cy += 14.5;
-  doc.setFont('courier', 'bold');
-  doc.setFontSize(8);
-  doc.text(barcodeSeed, x + width / 2, cy, { align: 'center' });
-  cy += 3;
-
-  doc.line(x + pad, cy, x + width - pad, cy);
-  cy += 4;
-
-  // Package footer
+  // Weight, Order ID & Optional Order ID Barcode
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  const itemsText =
-    order.items && order.items.length > 0
-      ? order.items.map((i) => `${i.name} x${i.quantity}`).join(', ')
-      : `${order.itemName || 'Parcel'} x${order.itemQuantity || 1}`;
-  const trimmedItem = itemsText.length > 65 ? `${itemsText.slice(0, 62)}...` : itemsText;
-  doc.text(`Wt: ${order.weight} kg  |  Value: ${formatInrPlain(order.orderAmount)}  |  Date: ${formatDate(order.createdAt)}`, x + pad, cy);
-  cy += 3.8;
-  doc.text(`Items: ${trimmedItem}`, x + pad, cy);
-  cy += pad + 1;
+  const valPart = prefs.displayOrderValue ? `  |  Value: ${formatInrPlain(order.orderAmount)}` : '';
+  doc.text(
+    `Wt: ${order.weight} kg  |  Qty: ${order.itemQuantity || 1}${valPart}`,
+    x + pad,
+    cy
+  );
+  cy += 3.5;
+
+  if (hasAwb && orderCode !== primaryCode) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.4);
+    doc.text(`Order ID: ${order.orderNumber}`, x + pad, cy + 3);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.text(`Hub: ${order.pickupLocation || sellerName}`, x + pad, cy + 6.8);
+
+    const miniW = Math.min(40, innerW * 0.45);
+    drawCode128Barcode(doc, orderCode, x + width - pad - miniW, cy, miniW, 7.5);
+    cy += 10.2;
+  } else {
+    doc.text(`Order ID: ${order.orderNumber}  |  Hub: ${order.pickupLocation || sellerName}`, x + pad, cy);
+    cy += 3.8;
+  }
+
+  doc.line(x + pad, cy, x + width - pad, cy);
+  cy += 3.6;
+
+  // Package / SKU footer
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.3);
+  if (prefs.hideProductName) {
+    doc.text(`Contents: Discreet Package (${order.itemQuantity || 1} item(s))`, x + pad, cy);
+  } else {
+    const itemsText =
+      order.items && order.items.length > 0
+        ? order.items
+            .slice(0, prefs.format === 'thermal_standard' ? 2 : 5)
+            .map((i) => `${i.name} x${i.quantity}${i.sku ? ` (${i.sku})` : ''}`)
+            .join(', ')
+        : `${order.itemName || 'Parcel'} x${order.itemQuantity || 1}`;
+    const wrappedItems = doc.splitTextToSize(`Items: ${itemsText}`, innerW) as string[];
+    const maxItemLines = prefs.format === 'thermal_standard' ? 2 : 3;
+    doc.text(wrappedItems.slice(0, maxItemLines), x + pad, cy);
+    cy += Math.min(wrappedItems.length, maxItemLines) * 3.3;
+  }
+  cy += 3.4;
+
+  doc.setFontSize(6.6);
+  doc.setTextColor(107, 114, 128);
+  doc.text('If undelivered, please return to the SHIP FROM (RTO) address above.', x + pad, cy);
+  cy += pad + 0.5;
 
   // Outer label border
   doc.setDrawColor(17, 24, 39);
@@ -147,6 +252,8 @@ function drawInvoiceBlock(
   sellerGstin: string,
   sellerAddress: string,
   sellerState: string,
+  prefs: LabelPrefsState,
+  gstRatePercent: number,
   x: number,
   y: number,
   width: number
@@ -154,14 +261,19 @@ function drawInvoiceBlock(
   const pad = 4;
   const innerW = width - pad * 2;
   let cy = y + pad;
-  const gst = calculateGstBreakdown(order.orderAmount);
+  const gstDecimal = gstRatePercent / 100;
+  const gst = calculateGstBreakdown(order.orderAmount, gstDecimal);
   const receiverState = (order.receiverState || '').trim().toLowerCase();
   const isInterState = Boolean(sellerState && receiverState && sellerState.toLowerCase() !== receiverState);
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(9.5);
   doc.setTextColor(17, 24, 39);
-  doc.text('TAX INVOICE (18% GST)', x + pad, cy + 3);
+  doc.text(
+    gst.ratePercent === 0 ? 'BILL OF SUPPLY (0% GST)' : `TAX INVOICE (${gst.ratePercent}% GST)`,
+    x + pad,
+    cy + 3
+  );
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
@@ -174,7 +286,9 @@ function drawInvoiceBlock(
   doc.text(`Order ${order.orderNumber}`, x + width - pad, cy + 3, { align: 'right' });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
-  doc.text(`Place of Supply: ${order.receiverState || order.receiverCity || 'India'}`, x + width - pad, cy + 7.2, { align: 'right' });
+  doc.text(`Place of Supply: ${order.receiverState || order.receiverCity || 'India'}`, x + width - pad, cy + 7.2, {
+    align: 'right',
+  });
 
   cy += 10;
   doc.setDrawColor(229, 231, 235);
@@ -195,13 +309,17 @@ function drawInvoiceBlock(
   doc.text(sellerName, x + pad, cy);
   doc.text(order.receiverName || 'Customer', rightX, cy);
 
+  const buyerPhoneText = prefs.hideCustomerPhone
+    ? maskPhoneNumber(order.receiverPhone)
+    : order.receiverPhone || '-';
+
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   const sellerInfo = [sellerGstin ? `GSTIN: ${sellerGstin}` : '', sellerAddress].filter(Boolean).join('\n');
   const buyerInfo = [
     order.receiverAddress || '',
     [order.receiverCity, order.receiverState, order.receiverPincode].filter(Boolean).join(', '),
-    `Ph: ${order.receiverPhone || '-'}`,
+    `Ph: ${buyerPhoneText}`,
   ]
     .filter(Boolean)
     .join('\n');
@@ -239,7 +357,7 @@ function drawInvoiceBlock(
   doc.setFontSize(7.5);
   for (const item of lineItems) {
     const lineGross = (item.price || 0) * (item.quantity || 1) || order.orderAmount;
-    const lineGst = calculateGstBreakdown(lineGross);
+    const lineGst = calculateGstBreakdown(lineGross, gstDecimal);
     const label = item.name.length > 42 ? `${item.name.slice(0, 39)}...` : item.name;
     doc.text(label, x + pad + 2, cy + 2.5);
     doc.text(String(item.quantity || 1), x + pad + innerW * 0.62, cy + 2.5, { align: 'right' });
@@ -259,22 +377,26 @@ function drawInvoiceBlock(
   doc.text(formatInrPlain(gst.baseAmount), x + width - pad - 2, cy, { align: 'right' });
   cy += 4;
 
-  if (isInterState) {
-    doc.text('IGST (18%)', x + pad + 2, cy);
+  if (gst.ratePercent === 0) {
+    doc.text('GST (Exempt / Nil)', x + pad + 2, cy);
+    doc.text(formatInrPlain(0), x + width - pad - 2, cy, { align: 'right' });
+    cy += 4;
+  } else if (isInterState) {
+    doc.text(`IGST (${gst.ratePercent}%)`, x + pad + 2, cy);
     doc.text(formatInrPlain(gst.totalTax), x + width - pad - 2, cy, { align: 'right' });
     cy += 4;
   } else {
-    doc.text('CGST (9%)', x + pad + 2, cy);
+    doc.text(`CGST (${gst.halfRatePercent}%)`, x + pad + 2, cy);
     doc.text(formatInrPlain(gst.cgst), x + width - pad - 2, cy, { align: 'right' });
     cy += 4;
-    doc.text('SGST (9%)', x + pad + 2, cy);
+    doc.text(`SGST (${gst.halfRatePercent}%)`, x + pad + 2, cy);
     doc.text(formatInrPlain(gst.sgst), x + width - pad - 2, cy, { align: 'right' });
     cy += 4;
   }
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.5);
-  doc.text('Grand Total (Incl. GST)', x + pad + 2, cy + 1);
+  doc.text(gst.ratePercent === 0 ? 'Grand Total' : 'Grand Total (Incl. GST)', x + pad + 2, cy + 1);
   doc.text(formatInrPlain(gst.grandTotal), x + width - pad - 2, cy + 1, { align: 'right' });
   cy += pad + 3;
 
@@ -298,10 +420,14 @@ export function buildOrdersDocumentPdf(
     companyName?: string;
     sellerProfile?: Partial<MerchantProfile> | null;
     warehouses: WarehouseLocation[];
+    labelPrefs?: LabelPrefsState;
+    userId?: string;
+    gstRatePercent?: number;
   }
 ): PdfGenerationResult {
-  const { mode, companyName, sellerProfile, warehouses } = options;
-  const isThermalLabel = mode === 'label';
+  const { mode, companyName, sellerProfile, warehouses, labelPrefs, userId, gstRatePercent } = options;
+  const prefs = labelPrefs ?? DEFAULT_LABEL_PREFS;
+  const isThermalLabel = mode === 'label' && prefs.format !== 'desktop';
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -334,18 +460,83 @@ export function buildOrdersDocumentPdf(
       'Registered Pickup Warehouse';
     const sellerPhone = wh?.phone || sellerProfile?.phone || '';
     const sellerState = wh?.state || sellerProfile?.state || '';
+    const supportEmail = sellerProfile?.email || '';
+
+    const orderGstRate =
+      typeof gstRatePercent === 'number' ? gstRatePercent : resolveOrderGstRate(order, userId);
 
     if (mode === 'label') {
-      drawLabelBlock(doc, order, sellerName, sellerAddress, sellerPhone, 4, 4, 93.6);
+      if (isThermalLabel) {
+        drawLabelBlock(
+          doc,
+          order,
+          sellerName,
+          sellerAddress,
+          sellerPhone,
+          supportEmail,
+          prefs,
+          4,
+          4,
+          93.6
+        );
+      } else {
+        drawLabelBlock(
+          doc,
+          order,
+          sellerName,
+          sellerAddress,
+          sellerPhone,
+          supportEmail,
+          prefs,
+          12,
+          12,
+          186
+        );
+      }
     } else if (mode === 'invoice') {
-      drawInvoiceBlock(doc, order, sellerName, sellerGstin, sellerAddress, sellerState, 12, 12, 186);
+      drawInvoiceBlock(
+        doc,
+        order,
+        sellerName,
+        sellerGstin,
+        sellerAddress,
+        sellerState,
+        prefs,
+        orderGstRate,
+        12,
+        12,
+        186
+      );
     } else {
-      const labelBottom = drawLabelBlock(doc, order, sellerName, sellerAddress, sellerPhone, 12, 10, 186);
+      const labelBottom = drawLabelBlock(
+        doc,
+        order,
+        sellerName,
+        sellerAddress,
+        sellerPhone,
+        supportEmail,
+        prefs,
+        12,
+        10,
+        186
+      );
       doc.setDrawColor(156, 163, 175);
       doc.setLineDashPattern([2, 2], 0);
       doc.line(12, labelBottom + 5, 198, labelBottom + 5);
       doc.setLineDashPattern([], 0);
-      drawInvoiceBlock(doc, order, sellerName, sellerGstin, sellerAddress, sellerState, 12, labelBottom + 10, 186);
+      drawInvoiceBlock(
+        doc,
+        order,
+        sellerName,
+        sellerGstin,
+        sellerAddress,
+        sellerState,
+        prefs,
+        orderGstRate,
+        12,
+        labelBottom + 10,
+        186
+      );
     }
   });
 

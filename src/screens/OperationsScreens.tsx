@@ -64,6 +64,11 @@ import {
   isPendingPickup,
   isRTO,
 } from '../lib/mappers';
+import {
+  loadLabelPrefs,
+  saveLabelPrefs,
+  type LabelPrefsState,
+} from '../lib/label-prefs';
 import { buildOrdersDocumentPdf, type PdfGenerationResult } from '../lib/pdf-generator';
 import { useAppRouter } from '../lib/router';
 import type { MerchantCourier } from '../lib/types';
@@ -1247,6 +1252,7 @@ export const ClubbedPrintScreen: React.FC = () => {
     [pickupQuery.data, localWarehouses]
   );
   const sellerProfile = profileQuery.data ?? loadLocalProfile(userId);
+  const labelPrefs = useMemo(() => loadLabelPrefs(userId), [userId]);
 
   const selectedOrders = useMemo(
     () => orders.filter((o) => selected.includes(o.id)),
@@ -1283,6 +1289,8 @@ export const ClubbedPrintScreen: React.FC = () => {
       companyName,
       sellerProfile,
       warehouses,
+      labelPrefs,
+      userId,
     });
     setGeneratedPdf(result);
     result.save();
@@ -1298,6 +1306,8 @@ export const ClubbedPrintScreen: React.FC = () => {
       companyName,
       sellerProfile,
       warehouses,
+      labelPrefs,
+      userId,
     });
     setGeneratedPdf(result);
 
@@ -1324,7 +1334,7 @@ export const ClubbedPrintScreen: React.FC = () => {
             Clubbed Document Print
           </h1>
           <p className="text-xs text-[#6B7280] mt-0.5">
-            Generate &amp; print combined 4×6 Shipping Labels &amp; 18% GST Tax Invoices together
+            Generate &amp; print combined 4×6 Shipping Labels &amp; GST Tax Invoices together
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1461,6 +1471,7 @@ export const ClubbedPrintScreen: React.FC = () => {
                   mode={printMode}
                   sellerProfile={sellerProfile}
                   warehouse={matchedWh}
+                  labelPrefs={labelPrefs}
                 />
               );
             })}
@@ -2274,40 +2285,6 @@ export const OrderTrackingScreen: React.FC<{ initialOrderId?: string }> = ({ ini
     </div>
   );
 };
-
-interface LabelPrefsState {
-  format: string;
-  displayOrderValue: boolean;
-  displayShipperPhone: boolean;
-  hideProductName: boolean;
-  hideShipperPhone: boolean;
-  hideCustomerPhone: boolean;
-  displaySupportInfo: boolean;
-}
-
-const DEFAULT_LABEL_PREFS: LabelPrefsState = {
-  format: 'thermal_full',
-  displayOrderValue: true,
-  displayShipperPhone: true,
-  hideProductName: false,
-  hideShipperPhone: false,
-  hideCustomerPhone: false,
-  displaySupportInfo: true,
-};
-
-function loadLabelPrefs(userId?: string): LabelPrefsState {
-  try {
-    const raw = localStorage.getItem(`swiftship_label_prefs_${userId || 'default'}`);
-    if (raw) return { ...DEFAULT_LABEL_PREFS, ...JSON.parse(raw) };
-  } catch {}
-  return DEFAULT_LABEL_PREFS;
-}
-
-function saveLabelPrefs(userId: string | undefined, prefs: LabelPrefsState) {
-  try {
-    localStorage.setItem(`swiftship_label_prefs_${userId || 'default'}`, JSON.stringify(prefs));
-  } catch {}
-}
 
 export const LabelPreferencesScreen: React.FC = () => {
   const { userId } = useAuth();

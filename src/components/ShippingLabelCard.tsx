@@ -1,5 +1,13 @@
 import React from 'react';
+import { useAuth } from '../lib/auth-store';
+import { encodeCode128 } from '../lib/barcode';
+import {
+  DEFAULT_LABEL_PREFS,
+  maskPhoneNumber,
+  type LabelPrefsState,
+} from '../lib/label-prefs';
 import { calculateGstBreakdown, formatCurrency, formatDate, isCOD } from '../lib/mappers';
+import { resolveOrderGstRate } from '../lib/order-gst-store';
 import type { MerchantProfile, Order, WarehouseLocation } from '../lib/types';
 
 export type DocumentPrintMode = 'clubbed' | 'label' | 'invoice';
@@ -11,7 +19,32 @@ interface ShippingLabelCardProps {
   mode?: DocumentPrintMode;
   sellerProfile?: Partial<MerchantProfile> | null;
   warehouse?: WarehouseLocation | null;
+  labelPrefs?: LabelPrefsState;
+  gstRatePercent?: number;
 }
+
+const Code128Svg: React.FC<{ value: string; heightClass?: string; label: string }> = ({
+  value,
+  heightClass = 'h-12',
+  label,
+}) => {
+  const encoded = encodeCode128(value);
+  return (
+    <svg
+      viewBox={`0 0 ${encoded.totalModules} 44`}
+      preserveAspectRatio="none"
+      className={`w-full ${heightClass} bg-white`}
+      shapeRendering="crispEdges"
+      role="img"
+      aria-label={label}
+    >
+      <rect x={0} y={0} width={encoded.totalModules} height={44} fill="#FFFFFF" />
+      {encoded.bars.map((bar, index) => (
+        <rect key={index} x={bar.x} y={2} width={bar.w} height={40} fill="#111827" />
+      ))}
+    </svg>
+  );
+};
 
 export const ShippingLabelCard: React.FC<ShippingLabelCardProps> = ({
   order,
@@ -20,21 +53,24 @@ export const ShippingLabelCard: React.FC<ShippingLabelCardProps> = ({
   mode,
   sellerProfile,
   warehouse,
+  labelPrefs,
+  gstRatePercent,
 }) => {
+  const { userId } = useAuth();
+  const prefs = labelPrefs ?? DEFAULT_LABEL_PREFS;
   const effectiveMode: DocumentPrintMode = mode ?? (includeInvoice ? 'clubbed' : 'label');
   const showLabel = effectiveMode === 'label' || effectiveMode === 'clubbed';
   const showInvoice = effectiveMode === 'invoice' || effectiveMode === 'clubbed';
 
-  const barcodeSeed = (order.awbNumber || order.orderNumber || 'SWIFTSHIP').replace(/\s+/g, '');
-  const barcodeBars = Array.from(barcodeSeed).flatMap((ch, idx) => {
-    const code = ch.charCodeAt(0);
-    return [
-      { w: (code % 3) + 1, gap: ((code + idx) % 2) + 1 },
-      { w: ((code >> 2) % 2) + 1, gap: 2 },
-    ];
-  });
+  const courierName = (order.courierPartner || 'SwiftShip Express').trim();
+  const hasAwb = Boolean(order.awbNumber && order.awbNumber.trim());
+  const primaryCode = (order.awbNumber || order.orderNumber || 'SWIFTSHIP').replace(/\s+/g, '');
+  const orderCode = (order.orderNumber || order.id || 'ORDER').replace(/\s+/g, '');
 
-  const gst = calculateGstBreakdown(order.orderAmount);
+  const effectiveGstPercent =
+    typeof gstRatePercent === 'number' ? gstRatePercent : resolveOrderGstRate(order, userId);
+  const gstDecimal = effectiveGstPercent / 100;
+  const gst = calculateGstBreakdown(order.orderAmount, gstDecimal);
   const sellerName = sellerProfile?.companyName || companyName || order.pickupLocation || 'SwiftShip Merchant';
   const sellerGstin = sellerProfile?.gstNumber || '';
   const sellerAddress =
@@ -50,37 +86,61 @@ export const ShippingLabelCard: React.FC<ShippingLabelCardProps> = ({
   const receiverState = (order.receiverState || '').trim().toLowerCase();
   const isInterState = Boolean(sellerState && receiverState && sellerState !== receiverState);
 
+  const buyerPhoneText = prefs.hideCustomerPhone
+    ? maskPhoneNumber(order.receiverPhone)
+    : order.receiverPhone || '—';
+  const rawShipperPhone = warehouse?.phone || sellerProfile?.phone || '';
+  const shipperPhoneText = !prefs.displayShipperPhone
+    ? ''
+    : prefs.hideShipperPhone
+    ? maskPhoneNumber(rawShipperPhone)
+    : rawShipperPhone;
+
+  const lineItems =
+    order.items && order.items.length > 0
+      ? order.items
+      : [
+          {
+            name: order.itemName || 'Parcel Shipment',
+            quantity: order.itemQuantity || 1,
+            price: order.orderAmount,
+            weight: order.weight,
+          },
+        ];
+
   return (
     <div className="rounded-xl border-2 border-[#111827] bg-white p-4 space-y-3 text-[#111827] break-inside-avoid print:break-after-page">
       {showLabel && (
         <>
-          <div className="flex items-start justify-between border-b border-[#111827] pb-3">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-wide">
-                {order.courierPartner || 'SwiftShip Express'}
+          <div className="flex items-start justify-between gap-3 border-b-2 border-[#111827] pb-2.5">
+            <div className="min-w-0">
+              <p className="text-sm font-extrabold uppercase tracking-wide text-[#111827]">
+                {courierName}
               </p>
-              <p className="text-xs text-[#6B7280]">
-                Order: <span className="font-mono font-semibold text-[#111827]">{order.orderNumber}</span>
+              <p className="text-[11px] font-mono text-[#374151] mt-0.5">
+                {order.receiverPincode ? `DEST PIN: ${order.receiverPincode} · ` : ''}
+                {formatDate(order.createdAt)}
               </p>
-              {order.awbNumber ? (
-                <p className="text-[11px] font-mono text-[#6B7280]">AWB: {order.awbNumber}</p>
-              ) : null}
             </div>
-            <div className="text-right">
-              <p className="font-mono text-sm font-bold">
+            <div className="text-right shrink-0">
+              <p className="font-mono text-sm font-extrabold">
                 {isCOD(order.paymentMethod) ? 'COD' : 'PREPAID'}
               </p>
-              {isCOD(order.paymentMethod) && (
+              {isCOD(order.paymentMethod) ? (
                 <p className="font-mono text-xs font-bold tabular-nums">
                   Collect {formatCurrency(order.codAmount || order.orderAmount)}
                 </p>
-              )}
+              ) : prefs.displayOrderValue ? (
+                <p className="font-mono text-[11px] font-semibold text-[#4B5563] tabular-nums">
+                  Val: {formatCurrency(order.orderAmount)}
+                </p>
+              ) : null}
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <p className="text-[11px] font-semibold text-[#6B7280]">DELIVER TO</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">DELIVER TO</p>
               <p className="text-sm font-bold mt-0.5">{order.receiverName}</p>
               <p className="text-xs leading-relaxed">
                 {order.receiverAddress || 'Address on file'}
@@ -88,54 +148,115 @@ export const ShippingLabelCard: React.FC<ShippingLabelCardProps> = ({
                 {order.receiverState ? `, ${order.receiverState}` : ''}
                 {order.receiverPincode ? ` - ${order.receiverPincode}` : ''}
               </p>
-              <p className="font-mono text-xs mt-0.5">Ph: {order.receiverPhone || '—'}</p>
+              <p className="font-mono text-xs mt-0.5">Ph: {buyerPhoneText}</p>
             </div>
 
             <div className="sm:border-l sm:border-[#E5E7EB] sm:pl-3">
-              <p className="text-[11px] font-semibold text-[#6B7280]">SHIP FROM (RETURN ADDRESS)</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280]">
+                SHIP FROM (RTO ADDRESS)
+              </p>
               <p className="text-xs font-bold mt-0.5">{sellerName}</p>
               <p className="text-[11px] text-[#4B5563] leading-relaxed">{sellerAddress}</p>
-              {(warehouse?.phone || sellerProfile?.phone) ? (
-                <p className="font-mono text-[11px] mt-0.5">
-                  Ph: {warehouse?.phone || sellerProfile?.phone}
+              {shipperPhoneText ? (
+                <p className="font-mono text-[11px] mt-0.5">Ph: {shipperPhoneText}</p>
+              ) : null}
+              {prefs.displaySupportInfo && sellerProfile?.email ? (
+                <p className="text-[10px] text-[#6B7280] mt-0.5 truncate">
+                  Support: {sellerProfile.email}
                 </p>
               ) : null}
             </div>
           </div>
 
-          <div className="border-t border-b border-[#E5E7EB] py-2.5 flex flex-col items-center">
-            <svg
-              viewBox={`0 0 ${Math.max(120, barcodeBars.length * 4)} 44`}
-              className="w-full max-w-xs h-11"
-              aria-label={`Barcode for ${barcodeSeed}`}
-            >
-              {barcodeBars.reduce<{ x: number; nodes: React.ReactNode[] }>(
-                (acc, bar, index) => {
-                  acc.nodes.push(
-                    <rect key={index} x={acc.x} y={2} width={bar.w} height={40} fill="#111827" />
-                  );
-                  acc.x += bar.w + bar.gap;
-                  return acc;
-                },
-                { x: 4, nodes: [] }
-              ).nodes}
-            </svg>
-            <p className="font-mono text-xs font-bold tracking-widest mt-1">{barcodeSeed}</p>
+          {/* Primary Scannable Code 128 AWB Barcode + Courier Name */}
+          <div className="border-t border-b border-[#111827] py-2.5 px-2 flex flex-col items-center bg-white">
+            <div className="w-full flex items-center justify-between gap-2 text-[11px] font-bold mb-1.5">
+              <span className="uppercase tracking-wide text-[#111827] truncate">
+                {courierName}
+              </span>
+              <span className="font-mono text-[#111827] shrink-0">
+                {hasAwb ? `AWB: ${primaryCode}` : `ORDER REF: ${primaryCode}`}
+              </span>
+            </div>
+            <div className="w-full max-w-[300px]">
+              <Code128Svg
+                value={primaryCode}
+                heightClass="h-12"
+                label={`${courierName} ${hasAwb ? 'AWB' : 'Order'} Code 128 barcode for ${primaryCode}`}
+              />
+            </div>
+            <p className="font-mono text-xs font-bold tracking-wider mt-1 text-center">
+              {courierName.toUpperCase()} · {hasAwb ? `AWB ${primaryCode}` : `ORD ${primaryCode}`}
+            </p>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 text-xs">
+          {/* Order Reference + Secondary Order ID Barcode (when AWB is assigned) & Dimensions */}
+          <div className="grid grid-cols-3 gap-2 text-xs items-center">
             <div>
-              <p className="text-[11px] text-[#6B7280]">Weight</p>
-              <p className="font-mono font-semibold tabular-nums">{order.weight} kg</p>
+              <p className="text-[11px] text-[#6B7280]">Order ID</p>
+              <p className="font-mono font-semibold tabular-nums truncate">{order.orderNumber}</p>
             </div>
             <div>
-              <p className="text-[11px] text-[#6B7280]">Quantity</p>
-              <p className="font-mono font-semibold tabular-nums">{order.itemQuantity || 1} unit(s)</p>
+              <p className="text-[11px] text-[#6B7280]">Weight / Qty</p>
+              <p className="font-mono font-semibold tabular-nums">
+                {order.weight} kg · {order.itemQuantity || 1}u
+              </p>
             </div>
             <div className="text-right">
-              <p className="text-[11px] text-[#6B7280]">Pickup Hub</p>
-              <p className="font-semibold truncate">{order.pickupLocation || warehouse?.name || sellerName}</p>
+              <p className="text-[11px] text-[#6B7280]">
+                {prefs.displayOrderValue ? 'Order Value' : 'Pickup Hub'}
+              </p>
+              <p className="font-mono font-semibold tabular-nums truncate">
+                {prefs.displayOrderValue
+                  ? formatCurrency(order.orderAmount)
+                  : order.pickupLocation || warehouse?.name || sellerName}
+              </p>
             </div>
+          </div>
+
+          {hasAwb && orderCode !== primaryCode && (
+            <div className="border-t border-[#E5E7EB] pt-2 flex items-center justify-between gap-3">
+              <div className="text-[11px] text-[#4B5563] min-w-0">
+                <p className="font-semibold text-[#111827]">Order Ref: {order.orderNumber}</p>
+                <p className="truncate">
+                  Hub: {order.pickupLocation || warehouse?.name || sellerName}
+                </p>
+              </div>
+              <div className="w-36 shrink-0">
+                <Code128Svg
+                  value={orderCode}
+                  heightClass="h-7"
+                  label={`Order ID Code 128 barcode for ${orderCode}`}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* SKU / Item Details */}
+          <div className="border-t border-[#E5E7EB] pt-2 text-[11px]">
+            {prefs.hideProductName ? (
+              <p className="text-[#6B7280]">
+                Contents: Discreet Package ({order.itemQuantity || 1} item(s))
+              </p>
+            ) : (
+              <div className="space-y-0.5">
+                <p className="font-semibold text-[#6B7280]">ITEM / SKU DETAILS</p>
+                {lineItems.slice(0, prefs.format === 'thermal_standard' ? 2 : 5).map((it, idx) => (
+                  <p key={`${it.name}-${idx}`} className="text-[#111827] truncate">
+                    {it.name} × {it.quantity}
+                    {it.sku ? ` (SKU: ${it.sku})` : ''}
+                  </p>
+                ))}
+                {lineItems.length > (prefs.format === 'thermal_standard' ? 2 : 5) && (
+                  <p className="text-[#6B7280]">
+                    +{lineItems.length - (prefs.format === 'thermal_standard' ? 2 : 5)} more item(s)
+                  </p>
+                )}
+              </div>
+            )}
+            <p className="text-[10px] text-[#6B7280] mt-1.5">
+              If undelivered, please return to the SHIP FROM (RTO) address above.
+            </p>
           </div>
         </>
       )}
@@ -148,7 +269,11 @@ export const ShippingLabelCard: React.FC<ShippingLabelCardProps> = ({
         >
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="font-bold text-xs uppercase tracking-wide">TAX INVOICE · INV-{order.orderNumber}</p>
+              <p className="font-bold text-xs uppercase tracking-wide">
+                {gst.ratePercent === 0
+                  ? `BILL OF SUPPLY · INV-${order.orderNumber} (0% GST)`
+                  : `TAX INVOICE (${gst.ratePercent}% GST) · INV-${order.orderNumber}`}
+              </p>
               <p className="text-[11px] font-semibold text-[#111827] mt-0.5">{sellerName}</p>
               <p className="text-[11px] text-[#6B7280]">
                 {sellerGstin ? `GSTIN: ${sellerGstin}` : 'GSTIN: Not Provided'} · Place of Supply:{' '}
@@ -172,7 +297,7 @@ export const ShippingLabelCard: React.FC<ShippingLabelCardProps> = ({
                   .filter(Boolean)
                   .join(', ')}
               </p>
-              {order.receiverPhone ? <p className="font-mono mt-0.5">Ph: {order.receiverPhone}</p> : null}
+              {order.receiverPhone ? <p className="font-mono mt-0.5">Ph: {buyerPhoneText}</p> : null}
             </div>
           )}
 
@@ -189,7 +314,7 @@ export const ShippingLabelCard: React.FC<ShippingLabelCardProps> = ({
                     {it.sku ? ` (${it.sku})` : ''}
                   </span>
                   <span className="font-mono tabular-nums shrink-0">
-                    {formatCurrency((it.price * it.quantity) / 1.18)}
+                    {formatCurrency(calculateGstBreakdown(it.price * it.quantity, gstDecimal).baseAmount)}
                   </span>
                 </div>
               ))
@@ -208,19 +333,24 @@ export const ShippingLabelCard: React.FC<ShippingLabelCardProps> = ({
               <span>Taxable Subtotal</span>
               <span className="font-mono tabular-nums text-[#111827]">{formatCurrency(gst.baseAmount)}</span>
             </div>
-            {isInterState ? (
+            {gst.ratePercent === 0 ? (
               <div className="flex justify-between text-[#6B7280]">
-                <span>IGST (18%)</span>
+                <span>GST (Exempt / Nil)</span>
+                <span className="font-mono tabular-nums text-[#111827]">{formatCurrency(0)}</span>
+              </div>
+            ) : isInterState ? (
+              <div className="flex justify-between text-[#6B7280]">
+                <span>IGST ({gst.ratePercent}%)</span>
                 <span className="font-mono tabular-nums text-[#111827]">{formatCurrency(gst.totalTax)}</span>
               </div>
             ) : (
               <>
                 <div className="flex justify-between text-[#6B7280]">
-                  <span>CGST (9%)</span>
+                  <span>CGST ({gst.halfRatePercent}%)</span>
                   <span className="font-mono tabular-nums text-[#111827]">{formatCurrency(gst.cgst)}</span>
                 </div>
                 <div className="flex justify-between text-[#6B7280]">
-                  <span>SGST (9%)</span>
+                  <span>SGST ({gst.halfRatePercent}%)</span>
                   <span className="font-mono tabular-nums text-[#111827]">{formatCurrency(gst.sgst)}</span>
                 </div>
               </>

@@ -59,6 +59,10 @@ jobs:
               const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
               cfg.server = cfg.server || {};
               cfg.server.url = process.env.LIVE_WEB_URL;
+              const liveHost = new URL(process.env.LIVE_WEB_URL).hostname;
+              const nav = new Set(cfg.server.allowNavigation || []);
+              nav.add(liveHost);
+              cfg.server.allowNavigation = Array.from(nav);
               fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2));
             '
           fi

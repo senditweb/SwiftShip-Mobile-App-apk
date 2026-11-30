@@ -180,6 +180,12 @@ export const BulkUploadScreen: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    // Guard against memory exhaustion
+    if (file.size > 10 * 1024 * 1024) {
+      setParseError('Spreadsheet file exceeds the 10MB limit. Please upload a smaller file.');
+      return;
+    }
+
     setParseError(null);
     setHasCompleted(false);
     setUploadResults([]);
@@ -201,8 +207,26 @@ export const BulkUploadScreen: React.FC = () => {
         return;
       }
 
+      // DoS guard: limit rows per batch
+      if (rawRows.length > 500) {
+        setParseError('Spreadsheet exceeds the maximum limit of 500 orders per batch. Please upload in smaller batches.');
+        return;
+      }
+
+      // Defend against prototype pollution by sanitizing keys
+      const sanitizedRows = rawRows.map((raw) => {
+        const clean: Record<string, unknown> = {};
+        if (raw && typeof raw === 'object') {
+          for (const [k, v] of Object.entries(raw)) {
+            if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+            clean[k] = v;
+          }
+        }
+        return clean as RawRowData;
+      });
+
       // Validate rows
-      const parsed: ValidatedRow[] = rawRows.map((row, idx) => {
+      const parsed: ValidatedRow[] = sanitizedRows.map((row, idx) => {
         const errors: string[] = [];
 
         // Required name

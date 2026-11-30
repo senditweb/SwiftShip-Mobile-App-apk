@@ -2,6 +2,7 @@ import type {
   BankDetails,
   CodReconciliationItem,
   CourierOption,
+  CourierAllocationSettings,
   MerchantCourier,
   MerchantProfile,
   Order,
@@ -297,6 +298,12 @@ export function buildOrderMilestones(order: Order): OrderStatusEvent[] {
   }));
 }
 
+export function isSafeWebUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  return /^https?:\/\//i.test(trimmed) || /^blob:/i.test(trimmed);
+}
+
 export function getCourierTrackingUrl(
   courierPartner?: string | null,
   awbNumber?: string | null,
@@ -317,7 +324,8 @@ export function getCourierTrackingUrl(
     { matches: ['SHADOWFAX'], url: 'https://tracker.shadowfax.in/' },
   ];
   const matched = map.find((entry) => entry.matches.some((m) => c.includes(m)));
-  return matched?.url || (directUrl ?? '') || '';
+  const safeDirect = directUrl && isSafeWebUrl(directUrl) ? directUrl.trim() : '';
+  return matched?.url || safeDirect || '';
 }
 
 export function mapPayout(raw: unknown): Payout {
@@ -494,13 +502,7 @@ export function mapMerchantCourier(raw: unknown): MerchantCourier {
   };
 }
 
-export function mapAllocationCouriers(raw: unknown): {
-  couriers: MerchantCourier[];
-  allowedProviders: string[];
-  autoEnabled: boolean;
-  includeCod: boolean;
-  maxRatePerOrder: number;
-} {
+export function mapAllocationCouriers(raw: unknown): CourierAllocationSettings {
   const r = asRecord(raw);
   const data = asRecord(r.data ?? r);
   const supportedRaw = Array.isArray(data.supportedProviders)
@@ -513,6 +515,14 @@ export function mapAllocationCouriers(raw: unknown): {
     .map((x) => (typeof x === 'string' ? x.trim() : ''))
     .filter(Boolean);
   const allowedSet = new Set(allowedProviders.map((c) => c.toUpperCase()));
+
+  const supportedProviders = supportedRaw
+    .map((item) => {
+      if (typeof item === 'string') return item.trim();
+      const rec = asRecord(item);
+      return String(rec.code || rec.id || '').trim();
+    })
+    .filter(Boolean);
 
   const couriers: MerchantCourier[] = supportedRaw
     .map((item, idx) => {
@@ -542,12 +552,33 @@ export function mapAllocationCouriers(raw: unknown): {
     })
     .filter((c): c is MerchantCourier => Boolean(c));
 
+  // ROOT CAUSE FIX:
+  // SwiftShip backend API enforces: "The maximum cost per order must be more than zero, or empty for no limit."
+  // If maxRatePerOrder was null/missing, defaulting to 0 caused the backend validation to fail!
+  // It must ONLY be a positive number (> 0), or null if empty / 0 / not set.
+  const rawMax =
+    data.maxRatePerOrder ??
+    data.maxCostPerOrder ??
+    data.max_cost_per_order ??
+    data.max_rate_per_order;
+
+  let maxRatePerOrder: number | null = null;
+  if (rawMax !== null && rawMax !== undefined && rawMax !== '') {
+    const parsed = Number(rawMax);
+    if (!Number.isNaN(parsed) && parsed > 0) {
+      maxRatePerOrder = parsed;
+    }
+  }
+
   return {
     couriers,
     allowedProviders,
+    supportedProviders,
     autoEnabled: readBool(data, ['autoEnabled'], false),
-    includeCod: readBool(data, ['includeCod'], false),
-    maxRatePerOrder: readNum(data, ['maxRatePerOrder'], 0),
+    autoEnabledAt: readStr(data, ['autoEnabledAt'], ''),
+    switchedOffBySupportAt: readStr(data, ['switchedOffBySupportAt'], ''),
+    includeCod: readBool(data, ['includeCod'], true),
+    maxRatePerOrder,
   };
 }
 

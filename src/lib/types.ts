@@ -190,6 +190,17 @@ export interface MerchantCourier {
   priority?: number;
 }
 
+export interface CourierAllocationSettings {
+  couriers: MerchantCourier[];
+  allowedProviders: string[];
+  supportedProviders: string[];
+  autoEnabled: boolean;
+  autoEnabledAt?: string;
+  switchedOffBySupportAt?: string;
+  includeCod: boolean;
+  maxRatePerOrder: number | null;
+}
+
 export interface Pickup {
   id: string;
   orderId: string;

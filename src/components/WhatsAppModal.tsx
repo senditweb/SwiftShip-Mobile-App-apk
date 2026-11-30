@@ -29,7 +29,8 @@ export const WhatsAppModal: React.FC<WhatsAppModalProps> = ({
 
   const normalized = normalizePhone(receiverPhone);
   const whatsappUrl = `https://wa.me/${normalized}?text=${encodeURIComponent(message)}`;
-  const telUrl = `tel:${normalized.startsWith('91') && normalized.length === 12 ? `+${normalized}` : receiverPhone}`;
+  const cleanPhone = (receiverPhone || '').replace(/[^\d+]/g, '');
+  const telUrl = `tel:${normalized.startsWith('91') && normalized.length === 12 ? `+${normalized}` : cleanPhone || normalized}`;
 
   return (
     <div

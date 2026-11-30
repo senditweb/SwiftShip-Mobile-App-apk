@@ -1,9 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
+  AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clock,
+  Copy,
   CreditCard,
   Download,
   ExternalLink,
@@ -16,13 +21,17 @@ import {
   RefreshCw,
   Scale,
   Search,
+  Sliders,
   ToggleLeft,
   ToggleRight,
+  X,
 } from 'lucide-react';
 import { OrderTrackingTimeline } from '../components/OrderTrackingTimeline';
 import { ShippingLabelCard, type DocumentPrintMode } from '../components/ShippingLabelCard';
 import { OrderStatusLabel } from '../components/StatusText';
 import {
+  useAllocationSettings,
+  useBankDetails,
   useBulkAssignCourierMutation,
   useCodReconciliation,
   useConfirmCashMutation,
@@ -35,6 +44,7 @@ import {
   usePickupLocations,
   useReleasePayoutMutation,
   useResolveDiscrepancyMutation,
+  useSaveAllocationSettingsMutation,
   useSyncOrderTrackingMutation,
   useToggleCourierMutation,
   useVerifyWalletTopupMutation,
@@ -58,6 +68,7 @@ import { buildOrdersDocumentPdf, type PdfGenerationResult } from '../lib/pdf-gen
 import { useAppRouter } from '../lib/router';
 import type { MerchantCourier } from '../lib/types';
 import {
+  loadLocalBank,
   loadLocalCouriers,
   loadLocalProfile,
   loadSellerBillingTerms,
@@ -345,6 +356,10 @@ export const PendingPayoutsScreen: React.FC = () => {
 
   const { userId } = useAuth();
   const billingTerms = loadSellerBillingTerms(userId);
+  const bankQuery = useBankDetails(userId);
+  const localBank = loadLocalBank(userId || '');
+  const activeBank = bankQuery.data?.accountNumber ? bankQuery.data : localBank;
+  const hasBank = Boolean(activeBank?.accountNumber && activeBank?.ifscCode);
 
   const totalQueueAmount = useMemo(
     () =>
@@ -393,7 +408,8 @@ export const PendingPayoutsScreen: React.FC = () => {
       return (
         item.orderNumber.toLowerCase().includes(q) ||
         item.awbNumber.toLowerCase().includes(q) ||
-        (item.merchantId || '').toLowerCase().includes(q)
+        (item.merchantId || '').toLowerCase().includes(q) ||
+        (item.courierPartner || '').toLowerCase().includes(q)
       );
     });
   }, [items, tab, search]);
@@ -413,6 +429,26 @@ export const PendingPayoutsScreen: React.FC = () => {
     return 'WITH COURIER';
   };
 
+  const handleDownloadRemittanceCsv = () => {
+    const headers = ['OrderNumber', 'AWB', 'Courier', 'Amount', 'Status', 'DeliveryDate', 'MerchantID'];
+    const rows = items.map((i) => [
+      `"${i.orderNumber}"`,
+      `"${i.awbNumber || ''}"`,
+      `"${i.courierPartner || ''}"`,
+      i.amount,
+      `"${i.status}"`,
+      `"${i.deliveryDate || ''}"`,
+      `"${i.merchantId || ''}"`,
+    ].join(','));
+    const blob = new Blob([`${headers.join(',')}\n${rows.join('\n')}`], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `swiftship_remittance_report_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -424,51 +460,103 @@ export const PendingPayoutsScreen: React.FC = () => {
             Synced live with SwiftShip COD queue &amp; pending payouts
           </p>
         </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadRemittanceCsv}
+            className="min-h-[44px] px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#111827] hover:bg-[#F5F6FA] active:scale-[0.98] transition flex items-center gap-1.5 shadow-2xs"
+          >
+            <Download className="w-4 h-4 text-[#3B82F6]" />
+            <span>Download Report</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate({ name: 'pending-payouts-grouped' })}
+            className="min-h-[44px] px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#3B82F6] hover:bg-[#F5F6FA] active:scale-[0.98] transition shadow-2xs"
+          >
+            7-Day Grouped View
+          </button>
+        </div>
+      </div>
+
+      {/* Bank Account Linked Status Banner */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white rounded-2xl border border-[#E5E7EB] p-4 shadow-2xs">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
+            <Landmark className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <span className="text-[#6B7280] text-xs block font-medium">Settlement Destination</span>
+            {hasBank ? (
+              <div className="flex flex-wrap items-center gap-2 mt-0.5 min-w-0">
+                <span className="font-semibold text-[#111827] truncate">
+                  {activeBank?.bankName || 'Bank'} (••••{String(activeBank?.accountNumber).slice(-4)})
+                </span>
+                <span className="text-[10px] font-bold text-[#16A34A] bg-[#ECFDF5] px-2 py-0.5 rounded-full border border-[#A7F3D0] shrink-0">
+                  {activeBank?.verified ? 'Verified' : 'Saved'}
+                </span>
+              </div>
+            ) : (
+              <span className="text-[#DC2626] font-medium block mt-0.5 text-xs">
+                No settlement bank account linked
+              </span>
+            )}
+          </div>
+        </div>
         <button
           type="button"
-          onClick={() => navigate({ name: 'pending-payouts-grouped' })}
-          className="min-h-[44px] px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#3B82F6]"
+          onClick={() => navigate({ name: 'account-bank' })}
+          className="min-h-[40px] px-3.5 rounded-xl bg-[#3B82F6]/10 text-[#3B82F6] hover:bg-[#3B82F6]/15 active:scale-[0.98] transition text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 self-stretch sm:self-auto"
         >
-          7-Day Grouped View
+          <span>{hasBank ? 'Manage Bank' : 'Add Bank'}</span>
+          <ChevronRight className="w-3.5 h-3.5 shrink-0" />
         </button>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-2xl bg-white border border-[#E5E7EB] p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Total COD Queue</p>
-          <p className="font-mono text-xl font-bold text-[#111827] tabular-nums mt-1">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+        <div className="rounded-2xl bg-white border border-[#E5E7EB] p-3.5 sm:p-4 flex flex-col justify-between min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] truncate">
+            {billingTerms.billingType === 'POSTPAID_CREDIT' ? 'Net COD Queue' : 'Total COD Queue'}
+          </p>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-[#111827] tabular-nums mt-1 leading-tight">
             {formatCurrency(totalQueueAmount)}
           </p>
+          <p className="text-[10px] text-[#6B7280] mt-1.5 truncate">
+            {billingTerms.billingType === 'POSTPAID_CREDIT' ? 'Postpaid net payable' : 'Gross collections due'}
+          </p>
         </div>
-        <div className="rounded-2xl bg-white border border-[#E5E7EB] p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Remittance Count</p>
-          <p className="font-mono text-xl font-bold text-[#111827] tabular-nums mt-1">
+        <div className="rounded-2xl bg-white border border-[#E5E7EB] p-3.5 sm:p-4 flex flex-col justify-between min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] truncate">Total Remittances</p>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-[#111827] tabular-nums mt-1 leading-tight">
             {items.length}
           </p>
+          <p className="text-[10px] text-[#6B7280] mt-1.5 truncate">All COD shipments</p>
         </div>
-        <div className="rounded-2xl bg-white border border-[#E5E7EB] p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Cash Collected</p>
-          <p className="font-mono text-xl font-bold text-[#111827] tabular-nums mt-1">
+        <div className="rounded-2xl bg-white border border-[#E5E7EB] p-3.5 sm:p-4 flex flex-col justify-between min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] truncate">Cash Collected</p>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-[#3B82F6] tabular-nums mt-1 leading-tight">
             {cashCollectedCount}
           </p>
+          <p className="text-[10px] text-[#6B7280] mt-1.5 truncate">With courier partner</p>
         </div>
-        <div className="rounded-2xl bg-white border border-[#E5E7EB] p-4">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">Settled to Merchant</p>
-          <p className="font-mono text-xl font-bold text-[#16A34A] tabular-nums mt-1">
+        <div className="rounded-2xl bg-white border border-[#E5E7EB] p-3.5 sm:p-4 flex flex-col justify-between min-w-0">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] truncate">Settled to Bank</p>
+          <p className="font-mono text-xl sm:text-2xl font-bold text-[#16A34A] tabular-nums mt-1 leading-tight">
             {settledCount}
           </p>
+          <p className="text-[10px] text-[#16A34A] mt-1.5 font-medium truncate">Remitted successfully</p>
         </div>
       </div>
 
       <div className="flex flex-col sm:flex-row gap-3 min-w-0">
-        <div className="flex items-center gap-1 p-1 bg-white border border-[#E5E7EB] rounded-xl overflow-x-auto max-w-full min-w-0">
+        <div className="flex items-center gap-1.5 p-1 bg-white border border-[#E5E7EB] rounded-xl overflow-x-auto max-w-full min-w-0 scrollbar-none touch-pan-x">
           {tabOptions.map((opt) => (
             <button
               key={opt.key}
               type="button"
               onClick={() => setTab(opt.key)}
               className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${
-                tab === opt.key ? 'bg-[#3B82F6] text-white' : 'text-[#6B7280] hover:text-[#111827]'
+                tab === opt.key ? 'bg-[#3B82F6] text-white shadow-xs' : 'text-[#6B7280] hover:text-[#111827] hover:bg-[#F9FAFB]'
               }`}
             >
               {opt.label}
@@ -480,8 +568,8 @@ export const PendingPayoutsScreen: React.FC = () => {
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search Order ID or AWB..."
-          className="flex-1 h-11 rounded-xl border border-[#E5E7EB] bg-white px-3.5 text-sm text-[#111827]"
+          placeholder="Search Order ID, AWB, or courier..."
+          className="flex-1 h-11 rounded-xl border border-[#E5E7EB] bg-white px-3.5 text-sm text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#3B82F6]/30 focus:border-[#3B82F6]"
         />
       </div>
 
@@ -494,30 +582,79 @@ export const PendingPayoutsScreen: React.FC = () => {
           <div className="p-8 text-center text-sm text-[#6B7280]">No COD remittances match this filter.</div>
         ) : (
           <div className="divide-y divide-[#E5E7EB]">
-            {filtered.map((item) => (
-              <button
-                key={item.id || item.orderNumber}
-                type="button"
-                onClick={() => navigate({ name: 'payout-detail', id: String(item.id || item.orderId) })}
-                className="w-full text-left px-4 py-3.5 min-h-[64px] flex items-center justify-between gap-3 hover:bg-[#F5F6FA]/70"
-              >
-                <div className="min-w-0">
-                  <p className="font-mono text-sm font-semibold text-[#111827] truncate">
-                    {item.orderNumber}
-                  </p>
-                  <p className="text-xs text-[#6B7280] mt-0.5 truncate">
-                    {item.awbNumber ? `AWB ${item.awbNumber}` : 'No AWB yet'} · {getCourierStageLabel(item)}
-                    {item.merchantId ? ` · M-${item.merchantId}` : ''}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="font-mono text-sm font-bold text-[#16A34A] tabular-nums">
-                    {formatCurrency(item.amount)}
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-[#6B7280]" />
-                </div>
-              </button>
-            ))}
+            {filtered.map((item) => {
+              const stage = getCourierStageLabel(item);
+              const isSettled = item.status === 'COD_REMITTED';
+              const isCollected = item.status === 'CASH_COLLECTED';
+              return (
+                <button
+                  key={item.id || item.orderNumber}
+                  type="button"
+                  onClick={() => navigate({ name: 'payout-detail', id: String(item.id || item.orderId) })}
+                  className="w-full text-left p-3.5 sm:p-4 min-h-[64px] hover:bg-[#F9FAFB] active:bg-[#F3F4F6] transition flex flex-col justify-between gap-2"
+                >
+                  {/* Top row: Order Number, Mismatch badge (if any), and Status pill */}
+                  <div className="flex items-center justify-between gap-2 min-w-0 w-full">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="font-mono text-sm sm:text-base font-bold text-[#111827] truncate">
+                        {item.orderNumber}
+                      </span>
+                      {item.codMismatch && (
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 shrink-0">
+                          Mismatch
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase shrink-0 border ${
+                        isSettled
+                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                          : isCollected
+                          ? 'bg-blue-50 text-blue-700 border-blue-200'
+                          : 'bg-amber-50 text-amber-700 border-amber-200'
+                      }`}
+                    >
+                      {stage}
+                    </span>
+                  </div>
+
+                  {/* Bottom row: AWB & Courier & Date on left, Amount & Chevron on right */}
+                  <div className="flex items-center justify-between gap-2 min-w-0 w-full">
+                    <div className="flex items-center gap-1.5 text-xs text-[#6B7280] min-w-0 flex-1">
+                      {item.awbNumber ? (
+                        <span className="font-mono truncate max-w-[120px] sm:max-w-[170px]">
+                          AWB: {item.awbNumber}
+                        </span>
+                      ) : (
+                        <span>No AWB</span>
+                      )}
+                      {item.courierPartner && (
+                        <>
+                          <span className="text-[#D1D5DB] shrink-0">·</span>
+                          <span className="truncate max-w-[100px] sm:max-w-[150px] font-medium text-[#4B5563]">
+                            {item.courierPartner}
+                          </span>
+                        </>
+                      )}
+                      {item.deliveryDate && (
+                        <>
+                          <span className="text-[#D1D5DB] shrink-0">·</span>
+                          <span className="shrink-0 text-[11px]">
+                            {formatDate(item.deliveryDate)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="font-mono text-base font-bold text-[#16A34A] tabular-nums leading-none">
+                        {formatCurrency(item.amount)}
+                      </span>
+                      <ChevronRight className="w-4 h-4 text-[#9CA3AF]" />
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -544,11 +681,44 @@ export const PendingPayoutsGroupedScreen: React.FC = () => {
     return Array.from(map.values());
   }, [codQuery.data]);
 
+  const handleDownloadBatchAwbs = (batchLabel: string, batchItems: NonNullable<typeof codQuery.data>) => {
+    const headers = ['OrderNumber', 'AWBNumber', 'CourierPartner', 'Amount', 'Status', 'DeliveryDate'];
+    const rows = batchItems.map((i) => [
+      `"${i.orderNumber}"`,
+      `"${i.awbNumber || ''}"`,
+      `"${i.courierPartner || ''}"`,
+      i.amount,
+      `"${i.status}"`,
+      `"${i.deliveryDate || ''}"`,
+    ].join(','));
+    const blob = new Blob([`${headers.join(',')}\n${rows.join('\n')}`], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `swiftship_batch_awbs_${batchLabel.replace(/[^a-zA-Z0-9]/g, '_').toLowerCase()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-4">
-      <h1 className="font-display text-2xl font-bold text-[#111827] tracking-tight">
-        7-Day Settlement Cycles
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[#111827] tracking-tight">
+            7-Day Settlement Cycles
+          </h1>
+          <p className="text-xs text-[#6B7280] mt-0.5">
+            Weekly grouped COD remittance batches and payout schedules
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => navigate({ name: 'pending-payouts' })}
+          className="min-h-[44px] px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#3B82F6] hover:bg-[#F5F6FA] active:scale-[0.98] transition shadow-2xs"
+        >
+          View All Remittances
+        </button>
+      </div>
 
       {codQuery.isLoading ? (
         <div className="p-6 rounded-2xl bg-white border border-[#E5E7EB] text-sm text-[#6B7280]">Grouping settlements...</div>
@@ -559,12 +729,31 @@ export const PendingPayoutsGroupedScreen: React.FC = () => {
       ) : (
         <div className="space-y-3">
           {grouped.map((batch) => (
-            <div key={batch.label} className="rounded-2xl bg-white border border-[#E5E7EB] overflow-hidden">
+            <div key={batch.label} className="rounded-2xl bg-white border border-[#E5E7EB] overflow-hidden shadow-2xs">
               <div className="px-4 py-3 bg-[#F5F6FA] border-b border-[#E5E7EB] flex items-center justify-between">
-                <span className="text-xs font-bold text-[#111827]">{batch.label}</span>
-                <span className="font-mono text-sm font-bold text-[#16A34A] tabular-nums">
-                  {formatCurrency(batch.total)}
-                </span>
+                <div>
+                  <span className="text-xs font-bold text-[#111827]">{batch.label}</span>
+                  <span className="text-[11px] text-[#6B7280] ml-2 font-medium">
+                    ({batch.items.length} {batch.items.length === 1 ? 'order' : 'orders'})
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-sm font-bold text-[#16A34A] tabular-nums">
+                    {formatCurrency(batch.total)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDownloadBatchAwbs(batch.label, batch.items);
+                    }}
+                    title="Download AWBs CSV"
+                    className="h-8 px-2.5 rounded-lg border border-[#E5E7EB] bg-white text-xs font-semibold text-[#3B82F6] hover:bg-blue-50 transition flex items-center gap-1 shadow-2xs"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">AWBs</span>
+                  </button>
+                </div>
               </div>
               <div className="divide-y divide-[#E5E7EB]">
                 {batch.items.map((p) => (
@@ -572,14 +761,23 @@ export const PendingPayoutsGroupedScreen: React.FC = () => {
                     key={p.id || p.orderNumber}
                     type="button"
                     onClick={() => navigate({ name: 'payout-detail', id: String(p.id || p.orderId) })}
-                    className="w-full text-left px-4 py-3 min-h-[52px] flex items-center justify-between hover:bg-[#F5F6FA]/60"
+                    className="w-full text-left px-4 py-3 min-h-[52px] flex items-center justify-between hover:bg-[#F9FAFB] active:bg-[#F3F4F6] transition gap-3"
                   >
-                    <span className="font-mono text-xs text-[#111827]">
-                      {p.orderNumber} · {p.status}
-                    </span>
-                    <span className="font-mono text-xs font-semibold text-[#111827] tabular-nums">
-                      {formatCurrency(p.amount)}
-                    </span>
+                    <div className="min-w-0 flex-1">
+                      <span className="font-mono text-xs font-bold text-[#111827] truncate block">
+                        {p.orderNumber}
+                      </span>
+                      <span className="text-[11px] text-[#6B7280] truncate block mt-0.5">
+                        {p.awbNumber ? `AWB: ${p.awbNumber}` : 'No AWB'}
+                        {p.courierPartner ? ` · ${p.courierPartner}` : ''}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono text-xs font-bold text-[#16A34A] tabular-nums">
+                        {formatCurrency(p.amount)}
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-[#9CA3AF]" />
+                    </div>
                   </button>
                 ))}
               </div>
@@ -1405,14 +1603,25 @@ export const BulkAssignScreen: React.FC = () => {
 
 export const ManageCouriersScreen: React.FC = () => {
   const { tenantId } = useAuth();
-  const query = useMerchantCouriers(tenantId);
+  const settingsQuery = useAllocationSettings();
   const ordersQuery = useOrders();
   const toggleMutation = useToggleCourierMutation();
+  const saveSettingsMutation = useSaveAllocationSettingsMutation();
+
   const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState('');
   const [newCode, setNewCode] = useState('');
   const [newMode, setNewMode] = useState('Surface');
   const [localVersion, setLocalVersion] = useState(0);
+
+  // Allocation rules state matching SwiftShip webapp
+  const [showRules, setShowRules] = useState(false);
+  const [includeCod, setIncludeCod] = useState(true);
+  const [maxRateInput, setMaxRateInput] = useState('');
+  const [clientRateError, setClientRateError] = useState('');
+  const [rulesSavedSuccess, setRulesSavedSuccess] = useState(false);
+  const [showAutoConfirm, setShowAutoConfirm] = useState(false);
+  const [dismissedError, setDismissedError] = useState(false);
 
   const discoveredPartners = useMemo(
     () =>
@@ -1422,7 +1631,9 @@ export const ManageCouriersScreen: React.FC = () => {
     [ordersQuery.data]
   );
 
-  const isFallbackMode = query.isError || (!query.isLoading && (query.data?.length ?? 0) === 0);
+  const isFallbackMode =
+    settingsQuery.isError ||
+    (!settingsQuery.isLoading && (settingsQuery.data?.couriers.length ?? 0) === 0);
 
   const fallbackCouriers = useMemo(
     () => loadLocalCouriers(tenantId, discoveredPartners),
@@ -1430,9 +1641,25 @@ export const ManageCouriersScreen: React.FC = () => {
     [tenantId, discoveredPartners, localVersion]
   );
 
-  const couriers = isFallbackMode ? fallbackCouriers : (query.data ?? []);
+  const couriers = isFallbackMode
+    ? fallbackCouriers
+    : (settingsQuery.data?.couriers ?? []);
+
+  // Sync loaded settings into local inputs
+  useEffect(() => {
+    if (settingsQuery.data) {
+      setIncludeCod(settingsQuery.data.includeCod);
+      setMaxRateInput(
+        settingsQuery.data.maxRatePerOrder && settingsQuery.data.maxRatePerOrder > 0
+          ? String(settingsQuery.data.maxRatePerOrder)
+          : ''
+      );
+      setClientRateError('');
+    }
+  }, [settingsQuery.data]);
 
   const handleToggle = (c: MerchantCourier) => {
+    setDismissedError(false);
     if (!isFallbackMode) {
       toggleMutation.mutate({
         code: c.code || c.id,
@@ -1446,6 +1673,61 @@ export const ManageCouriersScreen: React.FC = () => {
     );
     saveLocalCouriers(tenantId, next);
     setLocalVersion((v) => v + 1);
+  };
+
+  const handleToggleAuto = () => {
+    setDismissedError(false);
+    if (settingsQuery.data?.autoEnabled) {
+      saveSettingsMutation.mutate({ autoEnabled: false });
+    } else {
+      setShowAutoConfirm(true);
+    }
+  };
+
+  const handleConfirmAutoOn = async () => {
+    setShowAutoConfirm(false);
+    setDismissedError(false);
+    await saveSettingsMutation.mutateAsync({ autoEnabled: true });
+  };
+
+  const handleMaxRateChange = (val: string) => {
+    const cleaned = val.replace(/[^0-9.]/g, '');
+    setMaxRateInput(cleaned);
+    setDismissedError(false);
+    if (cleaned === '') {
+      setClientRateError('');
+    } else {
+      const num = Number(cleaned);
+      if (Number.isNaN(num) || num <= 0) {
+        setClientRateError('The maximum cost per order must be more than zero, or empty for no limit.');
+      } else {
+        setClientRateError('');
+      }
+    }
+  };
+
+  const handleSaveRules = async () => {
+    const trimmed = maxRateInput.trim();
+    if (trimmed !== '') {
+      const num = Number(trimmed);
+      if (Number.isNaN(num) || num <= 0) {
+        setClientRateError('The maximum cost per order must be more than zero, or empty for no limit.');
+        return;
+      }
+    }
+    setClientRateError('');
+    setDismissedError(false);
+
+    try {
+      await saveSettingsMutation.mutateAsync({
+        includeCod,
+        maxRatePerOrder: trimmed === '' ? null : Number(trimmed),
+      });
+      setRulesSavedSuccess(true);
+      setTimeout(() => setRulesSavedSuccess(false), 3000);
+    } catch {
+      // Handled by saveSettingsMutation.isError
+    }
   };
 
   const handleAddCourier = (e: React.FormEvent) => {
@@ -1468,8 +1750,15 @@ export const ManageCouriersScreen: React.FC = () => {
     setShowAddForm(false);
   };
 
+  const rawErrorMessage =
+    clientRateError ||
+    (toggleMutation.isError ? getApiErrorMessage(toggleMutation.error) : '') ||
+    (saveSettingsMutation.isError ? getApiErrorMessage(saveSettingsMutation.error) : '');
+
+  const activeError = !dismissedError && rawErrorMessage;
+
   return (
-    <div className="space-y-4 max-w-2xl">
+    <div className="space-y-4 max-w-2xl pb-10">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-bold text-[#111827] tracking-tight">
@@ -1491,15 +1780,177 @@ export const ManageCouriersScreen: React.FC = () => {
         )}
       </div>
 
-      {query.isError && (
+      {settingsQuery.isError && (
         <div className="rounded-xl bg-white border border-[#E5E7EB] px-4 py-3 text-xs text-[#6B7280]">
-          Could not load live allocation settings ({getApiErrorMessage(query.error)}) — managing your courier preferences locally.
+          Could not load live allocation settings ({getApiErrorMessage(settingsQuery.error)}) — managing your courier preferences locally.
         </div>
       )}
 
-      {toggleMutation.isError && (
-        <div className="rounded-xl bg-[#DC2626]/10 px-4 py-3 text-xs text-[#DC2626]">
-          {getApiErrorMessage(toggleMutation.error)}
+      {/* Dismissible error banner */}
+      {activeError && (
+        <div className="rounded-2xl bg-[#DC2626]/10 border border-[#DC2626]/20 p-4 flex items-start justify-between gap-3 text-xs text-[#DC2626]">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold">{activeError}</p>
+              <p className="text-[11px] text-[#DC2626]/80 mt-0.5">
+                Leave the maximum cost empty for no limit, or specify an amount greater than ₹0.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissedError(true)}
+            className="p-1 rounded-lg hover:bg-[#DC2626]/20 text-[#DC2626]"
+            aria-label="Dismiss error"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Automatic Courier Allocation Card */}
+      {!isFallbackMode && settingsQuery.data && (
+        <div className="rounded-2xl border border-[#E5E7EB] bg-white p-4 space-y-3">
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-[#111827]">
+                Automatic allocation
+              </h3>
+              <p className="mt-0.5 text-xs text-[#6B7280] leading-relaxed">
+                Every new order gets a courier as soon as it arrives. SwiftShip books the cheapest courier for your orders.
+              </p>
+              {settingsQuery.data.autoEnabled && (
+                <p className="mt-2 text-xs font-semibold text-[#16A34A] flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#16A34A]" />
+                  On {settingsQuery.data.autoEnabledAt ? `since ${formatDate(settingsQuery.data.autoEnabledAt)}` : ''}. New orders are booked automatically.
+                </p>
+              )}
+              {!settingsQuery.data.autoEnabled && settingsQuery.data.switchedOffBySupportAt && (
+                <p className="mt-2 text-xs font-semibold text-amber-700">
+                  SwiftShip support switched automatic allocation off on {formatDate(settingsQuery.data.switchedOffBySupportAt)}.
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(settingsQuery.data.autoEnabled)}
+              aria-label="Allocate couriers automatically"
+              disabled={saveSettingsMutation.isPending}
+              onClick={handleToggleAuto}
+              className={`relative mt-1 h-7 w-12 shrink-0 rounded-full border transition-colors disabled:opacity-60 ${
+                settingsQuery.data.autoEnabled
+                  ? 'border-[#16A34A] bg-[#16A34A]'
+                  : 'border-[#D1D5DB] bg-[#E5E7EB]'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${
+                  settingsQuery.data.autoEnabled ? 'left-6' : 'left-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Auto Allocation Confirmation Warning */}
+          {showAutoConfirm && (
+            <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 p-3">
+              <p className="text-xs text-amber-900 leading-relaxed">
+                Shipping costs will be taken from your wallet automatically, with no review. Orders you already have are not affected.
+              </p>
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleConfirmAutoOn}
+                  disabled={saveSettingsMutation.isPending}
+                  className="h-8 px-3 rounded-lg bg-[#111827] text-white text-xs font-semibold"
+                >
+                  Turn on
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAutoConfirm(false)}
+                  className="h-8 px-3 rounded-lg border border-[#E5E7EB] bg-white text-[#374151] text-xs font-medium"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Expandable Rules Section */}
+          <div className="pt-2 border-t border-[#F3F4F6]">
+            <button
+              type="button"
+              onClick={() => setShowRules((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8]"
+            >
+              <Sliders className="w-3.5 h-3.5" />
+              <span>{showRules ? 'Hide rules' : 'Rules for allocation'}</span>
+              {showRules ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+
+            {showRules && (
+              <div className="mt-3 space-y-4 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3.5">
+                <label className="flex items-start gap-2.5 text-xs text-[#1F2937] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 rounded text-[#2563EB]"
+                    checked={includeCod}
+                    onChange={(e) => setIncludeCod(e.target.checked)}
+                  />
+                  <div>
+                    <span className="font-medium text-[#111827]">Include cash-on-delivery orders</span>
+                    <span className="block text-[11px] text-[#6B7280] mt-0.5">
+                      Applies to automatic allocation. Orders you pick yourself are always allocated.
+                    </span>
+                  </div>
+                </label>
+
+                <div className="space-y-1">
+                  <label htmlFor="alloc-max-rate" className="block text-xs font-medium text-[#374151]">
+                    Most to spend on one order (₹)
+                  </label>
+                  <input
+                    id="alloc-max-rate"
+                    type="text"
+                    inputMode="decimal"
+                    value={maxRateInput}
+                    onChange={(e) => handleMaxRateChange(e.target.value)}
+                    placeholder="No limit"
+                    className={`h-9 w-full max-w-[220px] rounded-xl border px-3 text-xs text-[#111827] bg-white outline-none ${
+                      clientRateError ? 'border-[#DC2626]' : 'border-[#E5E7EB] focus:border-[#2563EB]'
+                    }`}
+                  />
+                  <p className="text-[11px] text-[#6B7280]">
+                    A courier dearer than this is never booked. Leave empty for no limit.
+                  </p>
+                  {clientRateError && (
+                    <p className="text-[11px] font-semibold text-[#DC2626] mt-0.5">
+                      {clientRateError}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-3 pt-1">
+                  <button
+                    type="button"
+                    disabled={Boolean(clientRateError) || saveSettingsMutation.isPending}
+                    onClick={handleSaveRules}
+                    className="h-8 px-4 rounded-xl bg-[#111827] text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    {saveSettingsMutation.isPending ? 'Saving...' : 'Save rules'}
+                  </button>
+                  {rulesSavedSuccess && (
+                    <span className="text-xs font-semibold text-[#16A34A] flex items-center gap-1">
+                      <Check className="w-3.5 h-3.5" /> Saved
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1548,8 +1999,20 @@ export const ManageCouriersScreen: React.FC = () => {
         </form>
       )}
 
+      {/* Courier Partners List */}
       <div className="rounded-2xl bg-white border border-[#E5E7EB] overflow-hidden">
-        {query.isLoading ? (
+        <div className="px-4 py-3 border-b border-[#F3F4F6] flex items-center justify-between">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+            Courier Partners ({couriers.filter((c) => c.enabled).length} active)
+          </p>
+          {toggleMutation.isPending && (
+            <span className="text-[11px] text-[#6B7280] animate-pulse">
+              Updating allocation...
+            </span>
+          )}
+        </div>
+
+        {settingsQuery.isLoading ? (
           <div className="p-6 text-sm text-[#6B7280]">Loading courier partners...</div>
         ) : couriers.length === 0 ? (
           <div className="p-8 text-center text-sm text-[#6B7280]">No couriers configured for this merchant.</div>
@@ -1731,7 +2194,7 @@ export const OrderTrackingScreen: React.FC<{ initialOrderId?: string }> = ({ ini
                     navigate({ name: 'order-detail', id: order.id });
                   }}
                   className={`w-full text-left px-4 py-3.5 flex items-center justify-between gap-3 transition ${
-                    selected ? 'bg-[#3B82F6]/5 border-l-4 border-l-[#3B82F6]' : 'hover:bg-[#F5F6FA]/70'
+                    selected ? 'bg-[#3B82F6]/5 ring-1 ring-inset ring-[#3B82F6]/25' : 'hover:bg-[#F5F6FA]/70'
                   }`}
                 >
                   <div className="min-w-0 flex-1">
@@ -1808,6 +2271,156 @@ export const OrderTrackingScreen: React.FC<{ initialOrderId?: string }> = ({ ini
           </div>
         </div>
       )}
+    </div>
+  );
+};
+
+interface LabelPrefsState {
+  format: string;
+  displayOrderValue: boolean;
+  displayShipperPhone: boolean;
+  hideProductName: boolean;
+  hideShipperPhone: boolean;
+  hideCustomerPhone: boolean;
+  displaySupportInfo: boolean;
+}
+
+const DEFAULT_LABEL_PREFS: LabelPrefsState = {
+  format: 'thermal_full',
+  displayOrderValue: true,
+  displayShipperPhone: true,
+  hideProductName: false,
+  hideShipperPhone: false,
+  hideCustomerPhone: false,
+  displaySupportInfo: true,
+};
+
+function loadLabelPrefs(userId?: string): LabelPrefsState {
+  try {
+    const raw = localStorage.getItem(`swiftship_label_prefs_${userId || 'default'}`);
+    if (raw) return { ...DEFAULT_LABEL_PREFS, ...JSON.parse(raw) };
+  } catch {}
+  return DEFAULT_LABEL_PREFS;
+}
+
+function saveLabelPrefs(userId: string | undefined, prefs: LabelPrefsState) {
+  try {
+    localStorage.setItem(`swiftship_label_prefs_${userId || 'default'}`, JSON.stringify(prefs));
+  } catch {}
+}
+
+export const LabelPreferencesScreen: React.FC = () => {
+  const { userId } = useAuth();
+  const [prefs, setPrefs] = useState<LabelPrefsState>(() => loadLabelPrefs(userId));
+  const [saved, setSaved] = useState(false);
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    saveLabelPrefs(userId, prefs);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 3000);
+  };
+
+  return (
+    <div className="space-y-4 max-w-xl">
+      <div>
+        <h1 className="font-display text-2xl font-bold text-[#111827] tracking-tight">
+          Label Preferences
+        </h1>
+        <p className="text-xs text-[#6B7280] mt-0.5">
+          Configure thermal printer layout, barcode options, and field visibility on shipping labels.
+        </p>
+      </div>
+
+      {saved && (
+        <div className="rounded-xl bg-[#16A34A]/10 px-4 py-3 text-xs font-semibold text-[#16A34A] flex items-center gap-2">
+          <Check className="w-4 h-4" />
+          Label preferences saved successfully.
+        </div>
+      )}
+
+      <form onSubmit={handleSave} className="space-y-4">
+        <div className="rounded-2xl bg-white border border-[#E5E7EB] p-5 space-y-4">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+            Choose Label Format
+          </p>
+          <div className="space-y-3">
+            {[
+              { id: 'desktop', title: 'Format suitable for standard desktop printer (A4 / Letter)', desc: 'Prints 2 or 4 labels per page with invoice summary.' },
+              { id: 'thermal_standard', title: 'Format suitable for thermal label printers (4x6 inch)', desc: 'Standard single-label thermal barcode print output.' },
+              { id: 'thermal_full', title: 'Format suitable for thermal label printers along with full product list', desc: 'Includes SKU list, item quantity, and invoice summary on 4x6 thermal.' },
+            ].map((fmt) => (
+              <label
+                key={fmt.id}
+                className={`flex items-start gap-3 p-3 rounded-xl border transition cursor-pointer ${
+                  prefs.format === fmt.id ? 'border-[#3B82F6] bg-blue-50/40' : 'border-[#E5E7EB] hover:bg-[#F9FAFB]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="labelFormat"
+                  value={fmt.id}
+                  checked={prefs.format === fmt.id}
+                  onChange={() => setPrefs({ ...prefs, format: fmt.id })}
+                  className="mt-0.5 text-[#3B82F6] focus:ring-[#3B82F6]"
+                />
+                <div>
+                  <p className="text-xs font-semibold text-[#111827]">{fmt.title}</p>
+                  <p className="text-[11px] text-[#6B7280] mt-0.5">{fmt.desc}</p>
+                </div>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-2xl bg-white border border-[#E5E7EB] p-5 space-y-4">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+            Details to Show on Label
+          </p>
+          <div className="space-y-3 text-xs">
+            {[
+              { key: 'displayOrderValue', label: 'Display Order value in COD and Prepaid label', note: 'Recommended for courier verification' },
+              { key: 'displayShipperPhone', label: "Display Shipper's Mobile No. and Alternate Mobile No. in Label", note: 'For return coordination' },
+              { key: 'hideProductName', label: 'Hide Product Name in Label', note: 'Recommended for privacy / data breach prevention' },
+              { key: 'hideShipperPhone', label: "Hide Shipper's Mobile No. in Label", note: 'Mask merchant direct mobile number' },
+              { key: 'hideCustomerPhone', label: "Hide Customer's Contact Number in Label", note: 'Comply with data privacy guidelines' },
+              { key: 'displaySupportInfo', label: 'Display Your Support Number & Email in Label', note: 'Customer support contact for deliveries & returns' },
+            ].map((item) => {
+              const checked = Boolean(prefs[item.key as keyof LabelPrefsState]);
+              return (
+                <div key={item.key} className="flex items-start justify-between gap-3 p-3 rounded-xl border border-[#E5E7EB] hover:bg-[#F9FAFB] transition">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-[#111827]">{item.label}</p>
+                    <p className="text-[11px] text-[#6B7280] mt-0.5">{item.note}</p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={checked}
+                    onClick={() => setPrefs({ ...prefs, [item.key]: !checked })}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                      checked ? 'bg-[#3B82F6]' : 'bg-[#D1D5DB]'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                        checked ? 'translate-x-5' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          className="w-full h-12 rounded-xl bg-[#3B82F6] text-white text-sm font-semibold hover:bg-[#2563EB] active:scale-[0.98] transition shadow-xs"
+        >
+          Save Label Preferences
+        </button>
+      </form>
     </div>
   );
 };

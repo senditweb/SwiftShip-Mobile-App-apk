@@ -16,9 +16,11 @@ import {
 import { LoginScreen } from './screens/LoginScreen';
 import { ChannelsScreen } from './screens/ChannelsScreen';
 import { BulkUploadScreen } from './screens/BulkUploadScreen';
+import { ServiceabilityScreen } from './screens/ServiceabilityScreen';
 import {
   BulkAssignScreen,
   ClubbedPrintScreen,
+  LabelPreferencesScreen,
   ManageCouriersScreen,
   OrderTrackingScreen,
   PayoutDetailScreen,
@@ -110,6 +112,10 @@ const AuthenticatedNavigator: React.FC = () => {
         return <ChannelsScreen />;
       case 'bulk-upload':
         return <BulkUploadScreen />;
+      case 'label-preferences':
+        return <LabelPreferencesScreen />;
+      case 'serviceability':
+        return <ServiceabilityScreen />;
       case 'debug':
         return isAdmin ? <DebugHealthScreen /> : <DashboardScreen />;
       default:

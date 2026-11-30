@@ -16,7 +16,17 @@ async function startServer() {
 
   app.all('/api/*', async (req: Request, res: Response) => {
     try {
-      const targetUrl = new URL(req.originalUrl, UPSTREAM_ORIGIN);
+      // Validate that request path strictly begins with /api and cannot traverse or redirect
+      const rawPath = req.originalUrl || req.url || '';
+      if (!rawPath.startsWith('/api') || rawPath.startsWith('//') || rawPath.includes('\\') || rawPath.includes('\0')) {
+        return res.status(400).json({ error: 'Bad Request', message: 'Invalid API path' });
+      }
+
+      const targetUrl = new URL(rawPath, UPSTREAM_ORIGIN);
+      if (targetUrl.origin !== UPSTREAM_ORIGIN || !targetUrl.pathname.startsWith('/api')) {
+        return res.status(403).json({ error: 'Forbidden', message: 'Target origin or path boundary violation' });
+      }
+
       const headers = new Headers();
 
       const authHeader = req.header('authorization');
@@ -46,6 +56,11 @@ async function startServer() {
       if (upstreamContentType) {
         res.setHeader('Content-Type', upstreamContentType);
       }
+
+      // Security hardening headers
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
 
       res.status(upstreamRes.status).send(responseBuffer);
     } catch (e) {

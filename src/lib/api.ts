@@ -59,6 +59,27 @@ const capacitorHttpAdapter = async (config: InternalAxiosRequestConfig): Promise
     ? uri
     : `${API_BASE_URL}${uri.startsWith('/') ? '' : '/'}${uri}`;
 
+  try {
+    const parsed = new URL(fullUrl);
+    const host = parsed.hostname.toLowerCase();
+    const isAllowedHost =
+      host === 'app.swiftship.sendit.co.in' ||
+      host.endsWith('.sendit.co.in') ||
+      host === 'localhost' ||
+      host === '127.0.0.1';
+
+    if (!isAllowedHost) {
+      throw new AxiosError(
+        'Security policy violation: Outbound request to untrusted host rejected',
+        AxiosError.ERR_BAD_REQUEST,
+        config
+      );
+    }
+  } catch (err) {
+    if (err instanceof AxiosError) throw err;
+    throw new AxiosError('Invalid target request URL', AxiosError.ERR_BAD_REQUEST, config);
+  }
+
   const headers: Record<string, string> = {};
   const rawHeaders =
     config.headers && typeof (config.headers as { toJSON?: () => Record<string, unknown> }).toJSON === 'function'

@@ -20,6 +20,7 @@ import {
 import type {
   BankDetails,
   CodReconciliationItem,
+  CourierAllocationSettings,
   CourierOption,
   MerchantCourier,
   MerchantProfile,
@@ -266,6 +267,21 @@ export function useInitiateRtoMutation() {
   return useMutation({
     mutationFn: async ({ id, reason }: { id: string; reason?: string }) => {
       const res = await api.put(`/api/orders/${id}/rto-initiate`, { reason });
+      const payload = (res.data as Record<string, unknown>)?.data ?? res.data;
+      return mapOrder(payload);
+    },
+    onSuccess: (_, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      queryClient.invalidateQueries({ queryKey: ['order', vars.id] });
+    },
+  });
+}
+
+export function useRequestReattemptMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, notes }: { id: string; notes?: string }) => {
+      const res = await api.put(`/api/orders/${id}/reattempt`, { notes });
       const payload = (res.data as Record<string, unknown>)?.data ?? res.data;
       return mapOrder(payload);
     },
@@ -527,6 +543,55 @@ export function useResolveDiscrepancyMutation() {
   });
 }
 
+export function useAllocationSettings() {
+  const token = useAuth((s) => s.token);
+  return useQuery<CourierAllocationSettings>({
+    queryKey: ['allocation-settings'],
+    enabled: Boolean(token),
+    queryFn: async () => {
+      const res = await api.get('/api/orders/allocation/settings');
+      return mapAllocationCouriers(res.data);
+    },
+  });
+}
+
+export function useSaveAllocationSettingsMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: {
+      autoEnabled?: boolean;
+      includeCod?: boolean;
+      maxRatePerOrder?: number | null | string;
+      allowedProviders?: string[];
+    }) => {
+      let maxRate: number | null = null;
+      if (payload.maxRatePerOrder !== undefined && payload.maxRatePerOrder !== null) {
+        const str = String(payload.maxRatePerOrder).trim();
+        if (str !== '') {
+          const num = Number(str);
+          if (Number.isNaN(num) || num <= 0) {
+            throw new Error('The maximum cost per order must be more than zero, or empty for no limit.');
+          }
+          maxRate = num;
+        }
+      }
+
+      const body: Record<string, unknown> = {};
+      if (payload.autoEnabled !== undefined) body.autoEnabled = payload.autoEnabled;
+      if (payload.includeCod !== undefined) body.includeCod = payload.includeCod;
+      if (payload.allowedProviders !== undefined) body.allowedProviders = payload.allowedProviders;
+      if (payload.maxRatePerOrder !== undefined) body.maxRatePerOrder = maxRate;
+
+      const res = await api.put('/api/orders/allocation/settings', body);
+      return res.data as Record<string, unknown>;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['merchant-couriers'] });
+      queryClient.invalidateQueries({ queryKey: ['allocation-settings'] });
+    },
+  });
+}
+
 export function useMerchantCouriers(tenantId?: string) {
   const token = useAuth((s) => s.token);
   return useQuery<MerchantCourier[]>({
@@ -554,24 +619,45 @@ export function useToggleCourierMutation() {
       const currentRes = await api.get('/api/orders/allocation/settings');
       const current = mapAllocationCouriers(currentRes.data);
       const baseList = current.couriers.length > 0 ? current.couriers : couriers;
+      const supportedCodes = (
+        current.supportedProviders.length > 0
+          ? current.supportedProviders
+          : baseList.map((c) => c.code || c.id)
+      ).map((c) => c.toUpperCase());
+
       const nextAllowed = baseList
-        .map((c) => {
-          const itemCode = c.code || c.id;
-          const nextEnabled = itemCode === code ? enabled : c.enabled;
-          return nextEnabled ? itemCode : null;
+        .filter((c) => {
+          const itemCode = (c.code || c.id).toUpperCase();
+          if (itemCode === code.toUpperCase()) {
+            return enabled;
+          }
+          return c.enabled;
         })
-        .filter((x): x is string => Boolean(x));
+        .map((c) => c.code || c.id);
+
+      // In SwiftShip allocation API: empty array [] signifies that all providers are allowed
+      const allowedProvidersPayload =
+        supportedCodes.length > 0 && nextAllowed.length === supportedCodes.length
+          ? []
+          : nextAllowed;
+
+      // CRITICAL FIX: The backend strictly requires maxRatePerOrder to be > 0 or null (never 0)
+      const maxRatePayload =
+        current.maxRatePerOrder && current.maxRatePerOrder > 0
+          ? current.maxRatePerOrder
+          : null;
 
       const res = await api.put('/api/orders/allocation/settings', {
         autoEnabled: current.autoEnabled,
         includeCod: current.includeCod,
-        maxRatePerOrder: current.maxRatePerOrder,
-        allowedProviders: nextAllowed,
+        maxRatePerOrder: maxRatePayload,
+        allowedProviders: allowedProvidersPayload,
       });
       return res.data as Record<string, unknown>;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['merchant-couriers'] });
+      queryClient.invalidateQueries({ queryKey: ['allocation-settings'] });
     },
   });
 }

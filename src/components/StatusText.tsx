@@ -32,7 +32,6 @@ export const OrderStatusLabel: React.FC<OrderStatusBadgeProps> = ({
   const upper = (status ?? '').trim().toUpperCase();
 
   const iconCls = size === 'xs' ? 'w-3 h-3 shrink-0' : 'w-3.5 h-3.5 shrink-0';
-  const dotCls = size === 'xs' ? 'w-1 h-1 rounded-full shrink-0' : 'w-1.5 h-1.5 rounded-full shrink-0';
   const padCls =
     size === 'xs'
       ? 'px-2 py-0.5 text-[10px] gap-1'
@@ -44,9 +43,8 @@ export const OrderStatusLabel: React.FC<OrderStatusBadgeProps> = ({
   if (isDelivered(status)) {
     return (
       <span
-        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#ECFDF5] text-[#047857] border-[#A7F3D0] ${padCls} ${className}`}
+        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#ECFDF5] text-[#047857] border-[#A7F3D0] shrink-0 ${padCls} ${className}`}
       >
-        <span className={`${dotCls} bg-[#10B981]`} aria-hidden="true" />
         <CheckCircle2 className={iconCls} />
         <span className="whitespace-nowrap">Delivered</span>
       </span>
@@ -62,9 +60,8 @@ export const OrderStatusLabel: React.FC<OrderStatusBadgeProps> = ({
     if (isOutForDelivery) {
       return (
         <span
-          className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE] ${padCls} ${className}`}
+          className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#EEF2FF] text-[#4338CA] border-[#C7D2FE] shrink-0 ${padCls} ${className}`}
         >
-          <span className={`${dotCls} bg-[#6366F1] animate-pulse`} aria-hidden="true" />
           <Navigation className={iconCls} />
           <span className="whitespace-nowrap">Out for Delivery</span>
         </span>
@@ -73,9 +70,8 @@ export const OrderStatusLabel: React.FC<OrderStatusBadgeProps> = ({
 
     return (
       <span
-        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE] ${padCls} ${className}`}
+        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE] shrink-0 ${padCls} ${className}`}
       >
-        <span className={`${dotCls} bg-[#3B82F6] animate-pulse`} aria-hidden="true" />
         <Truck className={iconCls} />
         <span className="whitespace-nowrap">{isPickedUp ? 'Picked Up' : 'In Transit'}</span>
       </span>
@@ -96,9 +92,8 @@ export const OrderStatusLabel: React.FC<OrderStatusBadgeProps> = ({
 
     return (
       <span
-        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#FFFBEB] text-[#B45309] border-[#FDE68A] ${padCls} ${className}`}
+        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#FFFBEB] text-[#B45309] border-[#FDE68A] shrink-0 ${padCls} ${className}`}
       >
-        <span className={`${dotCls} bg-[#F59E0B]`} aria-hidden="true" />
         {isManifested || isBooked ? (
           <Package className={iconCls} />
         ) : (
@@ -118,9 +113,8 @@ export const OrderStatusLabel: React.FC<OrderStatusBadgeProps> = ({
 
     return (
       <span
-        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3] ${padCls} ${className}`}
+        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3] shrink-0 ${padCls} ${className}`}
       >
-        <span className={`${dotCls} bg-[#F43F5E] animate-pulse`} aria-hidden="true" />
         <AlertCircle className={iconCls} />
         <span className="whitespace-nowrap">{label}</span>
       </span>
@@ -137,9 +131,8 @@ export const OrderStatusLabel: React.FC<OrderStatusBadgeProps> = ({
 
     return (
       <span
-        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#FAF5FF] text-[#7E22CE] border-[#E9D5FF] ${padCls} ${className}`}
+        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#FAF5FF] text-[#7E22CE] border-[#E9D5FF] shrink-0 ${padCls} ${className}`}
       >
-        <span className={`${dotCls} bg-[#A855F7]`} aria-hidden="true" />
         <RotateCcw className={iconCls} />
         <span className="whitespace-nowrap">{label}</span>
       </span>
@@ -150,9 +143,8 @@ export const OrderStatusLabel: React.FC<OrderStatusBadgeProps> = ({
   if (upper.includes('CANCEL') || upper.includes('VOID')) {
     return (
       <span
-        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#F4F4F5] text-[#52525B] border-[#E4E4E7] ${padCls} ${className}`}
+        className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#F4F4F5] text-[#52525B] border-[#E4E4E7] shrink-0 ${padCls} ${className}`}
       >
-        <span className={`${dotCls} bg-[#71717A]`} aria-hidden="true" />
         <XCircle className={iconCls} />
         <span className="whitespace-nowrap">Cancelled</span>
       </span>
@@ -162,9 +154,8 @@ export const OrderStatusLabel: React.FC<OrderStatusBadgeProps> = ({
   // Fallback default badge
   return (
     <span
-      className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] ${padCls} ${className}`}
+      className={`inline-flex items-center rounded-full font-semibold border shadow-2xs bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] shrink-0 ${padCls} ${className}`}
     >
-      <span className={`${dotCls} bg-[#64748B]`} aria-hidden="true" />
       <Package className={iconCls} />
       <span className="whitespace-nowrap">{formatStatusLabel(status)}</span>
     </span>

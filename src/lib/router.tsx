@@ -27,6 +27,8 @@ export type AppRoute =
   | { name: 'warehouses' }
   | { name: 'channels' }
   | { name: 'bulk-upload' }
+  | { name: 'label-preferences' }
+  | { name: 'serviceability' }
   | { name: 'debug' };
 
 interface RouterContextValue {

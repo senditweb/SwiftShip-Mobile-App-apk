@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Bookmark,
   Check,
   CheckCircle2,
@@ -12,6 +13,7 @@ import {
   Package,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Tag,
   Trash2,
@@ -34,6 +36,7 @@ import {
   useOrderStatusHistory,
   useOrders,
   usePickupLocations,
+  useRequestReattemptMutation,
   useShipOrderMutation,
   useSyncOrderTrackingMutation,
   type CreateOrderInput,
@@ -47,7 +50,9 @@ import {
   formatDate,
   isActive,
   isCOD,
+  isNDR,
   isRTO,
+  isSafeWebUrl,
 } from '../lib/mappers';
 import {
   clearWorkingDraft,
@@ -76,6 +81,7 @@ export const OrderDetailScreen: React.FC<{ id: string }> = ({ id }) => {
   const historyQuery = useOrderStatusHistory(resolvedId);
   const syncTrackingMutation = useSyncOrderTrackingMutation();
   const initiateRtoMutation = useInitiateRtoMutation();
+  const requestReattemptMutation = useRequestReattemptMutation();
   const [waOpen, setWaOpen] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const canSync = (role ?? '').toUpperCase().includes('ADMIN');
@@ -113,17 +119,96 @@ export const OrderDetailScreen: React.FC<{ id: string }> = ({ id }) => {
     }
   };
 
+  const handleRequestReattempt = async () => {
+    setFeedback(null);
+    try {
+      await requestReattemptMutation.mutateAsync({ id: order.id, notes: 'Merchant requested re-attempt from mobile' });
+      setFeedback('Re-attempt request submitted successfully to courier partner.');
+    } catch (e) {
+      setFeedback(getApiErrorMessage(e));
+    }
+  };
+
+  const handleSendWhatsAppAlert = () => {
+    const phone = order.receiverPhone || '';
+    const cleanPhone = phone.replace(/\D/g, '');
+    const msg = encodeURIComponent(
+      `Hello ${order.receiverName}, your order #${order.orderNumber} is on the way via ${order.courierPartner || 'SwiftShip'}. AWB: ${order.awbNumber || 'Pending'}. Track live: https://swiftship.sendit.co.in/track/${order.awbNumber || order.orderNumber}`
+    );
+    window.open(cleanPhone ? `https://wa.me/91${cleanPhone.slice(-10)}?text=${msg}` : `https://wa.me/?text=${msg}`, '_blank');
+  };
+
   return (
     <div className="space-y-4">
+      {/* WhatsApp Dispatch Alert Banner */}
+      <div className="flex items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 rounded-2xl p-4 shadow-2xs">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+            <MessageCircle className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-emerald-900">WhatsApp Dispatch Alert</p>
+            <p className="text-[11px] text-emerald-700 truncate mt-0.5">
+              Send tracking link &amp; AWB details instantly to {order.receiverPhone || 'buyer'}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={handleSendWhatsAppAlert}
+          className="min-h-[40px] px-3.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 active:scale-[0.98] transition shrink-0 flex items-center gap-1.5 shadow-2xs"
+        >
+          <MessageCircle className="w-3.5 h-3.5" />
+          <span>Send Alert</span>
+        </button>
+      </div>
+
+      {/* NDR Action Center Box */}
+      {isNDR(order.status) && (
+        <div className="rounded-2xl bg-rose-50 border border-rose-200 p-5 space-y-3">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+            <h2 className="font-display text-sm font-bold text-rose-900">NDR Resolution Center</h2>
+          </div>
+          <p className="text-xs text-rose-800 leading-relaxed">
+            Delivery attempt failed or buyer was unreachable. Raise a re-attempt request or update customer details immediately to prevent RTO return.
+          </p>
+          <div className="flex flex-wrap gap-2 pt-1">
+            <button
+              type="button"
+              disabled={requestReattemptMutation.isPending}
+              onClick={handleRequestReattempt}
+              className="h-10 px-4 rounded-xl bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 active:scale-[0.98] transition disabled:opacity-60 flex items-center gap-2"
+            >
+              {requestReattemptMutation.isPending ? (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                  <span>Submitting...</span>
+                </>
+              ) : (
+                <span>Request Re-attempt</span>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={initiateRtoMutation.isPending}
+              onClick={handleInitiateRto}
+              className="h-10 px-4 rounded-xl border border-rose-300 bg-white text-rose-800 text-xs font-semibold hover:bg-rose-50 active:scale-[0.98] transition disabled:opacity-60"
+            >
+              {initiateRtoMutation.isPending ? 'Processing...' : 'Initiate RTO Return'}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="rounded-2xl bg-white border border-[#E5E7EB] p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="font-mono text-lg font-bold text-[#111827]">{order.orderNumber}</p>
-            <p className="text-xs text-[#6B7280] mt-0.5">
+        <div className="flex items-start justify-between gap-3 min-w-0">
+          <div className="min-w-0 flex-1">
+            <p className="font-mono text-lg font-bold text-[#111827] truncate">{order.orderNumber}</p>
+            <p className="text-xs text-[#6B7280] mt-0.5 truncate">
               Created {formatDate(order.createdAt)} · {isCOD(order.paymentMethod) ? 'COD' : 'PREPAID'}
             </p>
           </div>
-          <OrderStatusLabel status={order.status} />
+          <OrderStatusLabel status={order.status} className="shrink-0" />
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5 pt-4 border-t border-[#E5E7EB]">
@@ -1347,7 +1432,7 @@ export const LabelPickupScreen: React.FC<{ initialOrderId?: string }> = ({ initi
               </div>
             )}
 
-            {labelQuery.data?.labelUrl ? (
+            {labelQuery.data?.labelUrl && isSafeWebUrl(labelQuery.data.labelUrl) ? (
               <a
                 href={labelQuery.data.labelUrl}
                 target="_blank"

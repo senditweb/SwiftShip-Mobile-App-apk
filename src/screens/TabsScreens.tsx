@@ -90,7 +90,7 @@ export const DashboardScreen: React.FC = () => {
             Shipment Overview
           </h1>
         </div>
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
+        <div className="grid grid-cols-3 sm:flex sm:items-center gap-2 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => {
@@ -98,91 +98,114 @@ export const DashboardScreen: React.FC = () => {
               void walletQuery.refetch();
             }}
             aria-label="Refresh dashboard"
-            className="h-10 sm:h-11 px-3 rounded-xl border border-[#E5E7EB] bg-white text-[#111827] text-xs font-medium flex items-center justify-center gap-1.5 hover:bg-[#F5F6FA] transition shrink-0"
+            className="h-10 sm:h-11 px-2 sm:px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-[#111827] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#F5F6FA] active:scale-[0.98] transition min-w-0"
           >
-            <RefreshCw className={`w-4 h-4 ${ordersQuery.isFetching ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#6B7280] shrink-0 ${ordersQuery.isFetching ? 'animate-spin' : ''}`} />
+            <span className="sm:hidden truncate">Sync</span>
             <span className="hidden sm:inline">Refresh</span>
           </button>
           <button
             type="button"
             onClick={() => navigate({ name: 'channels' })}
-            className="h-10 sm:h-11 px-3.5 rounded-xl border border-[#D1D5DB] bg-white text-[#374151] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#F9FAFB] transition whitespace-nowrap shadow-xs flex-1 sm:flex-none"
+            className="h-10 sm:h-11 px-2 sm:px-3.5 rounded-xl border border-[#D1D5DB] bg-white text-[#374151] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#F9FAFB] active:scale-[0.98] transition whitespace-nowrap shadow-xs min-w-0"
           >
-            <Store className="w-4 h-4 text-blue-600 shrink-0" />
-            <span>Channels</span>
+            <Store className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600 shrink-0" />
+            <span className="truncate">Channels</span>
           </button>
           <button
             type="button"
             onClick={() => navigate({ name: 'create-shipment' })}
-            className="h-10 sm:h-11 px-4 rounded-xl bg-[#3B82F6] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-[#2563EB] active:scale-[0.98] transition whitespace-nowrap shadow-xs flex-1 sm:flex-none"
+            className="h-10 sm:h-11 px-2 sm:px-4 rounded-xl bg-[#3B82F6] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-[#2563EB] active:scale-[0.98] transition whitespace-nowrap shadow-xs min-w-0"
           >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span>Create Shipment</span>
+            <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="sm:hidden truncate">Ship</span>
+            <span className="hidden sm:inline">Create Shipment</span>
           </button>
         </div>
       </div>
 
-      <section className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+      <section className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-4">
         <button
           type="button"
           onClick={() => navigate({ name: 'orders', filter: 'ALL' })}
-          className="text-left rounded-2xl bg-white border border-[#E5E7EB] p-4 hover:border-[#3B82F6]/40 transition"
+          className="flex flex-col justify-between min-w-0 p-3.5 sm:p-4 rounded-2xl bg-white border border-[#E5E7EB] hover:border-[#3B82F6]/40 transition text-left"
         >
-          <p className="text-xs text-[#6B7280]">Total Orders</p>
-          <p className="font-mono text-2xl font-bold text-[#111827] tabular-nums mt-1.5">
-            {ordersQuery.isLoading ? '—' : orders.length}
+          <div>
+            <p className="text-xs text-[#6B7280] font-medium truncate">Total Orders</p>
+            <p className="font-mono text-2xl sm:text-3xl font-bold text-[#111827] tabular-nums mt-1 leading-tight">
+              {ordersQuery.isLoading ? '—' : orders.length}
+            </p>
+          </div>
+          <p className="text-xs text-[#3B82F6] mt-2 font-medium flex items-center gap-0.5 truncate">
+            <span>View all</span>
+            <ChevronRight className="w-3 h-3 shrink-0" />
           </p>
-          <p className="text-xs text-[#3B82F6] mt-1 font-medium">View orders</p>
         </button>
 
         <button
           type="button"
           onClick={() => navigate({ name: 'orders', filter: 'PENDING_PICKUP' })}
-          className="text-left rounded-2xl bg-white border border-[#E5E7EB] p-4 hover:border-[#F59E0B]/40 transition"
+          className="flex flex-col justify-between min-w-0 p-3.5 sm:p-4 rounded-2xl bg-white border border-[#E5E7EB] hover:border-[#F59E0B]/40 transition text-left"
         >
-          <p className="text-xs text-[#6B7280]">Pending Pickup</p>
-          <p className="font-mono text-2xl font-bold text-[#F59E0B] tabular-nums mt-1.5">
-            {ordersQuery.isLoading ? '—' : pendingPickupCount}
-          </p>
-          <p className="text-xs text-[#6B7280] mt-1">Awaiting pickup</p>
+          <div>
+            <p className="text-xs text-[#6B7280] font-medium truncate">Pending Pickup</p>
+            <p className="font-mono text-2xl sm:text-3xl font-bold text-[#F59E0B] tabular-nums mt-1 leading-tight">
+              {ordersQuery.isLoading ? '—' : pendingPickupCount}
+            </p>
+          </div>
+          <p className="text-xs text-[#6B7280] mt-2 truncate">Awaiting pickup</p>
         </button>
 
         <button
           type="button"
           onClick={() => navigate({ name: 'orders', filter: 'IN_TRANSIT' })}
-          className="text-left rounded-2xl bg-white border border-[#E5E7EB] p-4 hover:border-[#3B82F6]/40 transition"
+          className="flex flex-col justify-between min-w-0 p-3.5 sm:p-4 rounded-2xl bg-white border border-[#E5E7EB] hover:border-[#3B82F6]/40 transition text-left"
         >
-          <p className="text-xs text-[#6B7280]">In Transit</p>
-          <p className="font-mono text-2xl font-bold text-[#3B82F6] tabular-nums mt-1.5">
-            {ordersQuery.isLoading ? '—' : inTransitCount}
-          </p>
-          <p className="text-xs text-[#6B7280] mt-1">Currently moving</p>
+          <div>
+            <p className="text-xs text-[#6B7280] font-medium truncate">In Transit</p>
+            <p className="font-mono text-2xl sm:text-3xl font-bold text-[#3B82F6] tabular-nums mt-1 leading-tight">
+              {ordersQuery.isLoading ? '—' : inTransitCount}
+            </p>
+          </div>
+          <p className="text-xs text-[#6B7280] mt-2 truncate">Currently moving</p>
         </button>
 
         <button
           type="button"
           onClick={() => navigate({ name: 'orders', filter: 'NDR' })}
-          className="text-left rounded-2xl bg-white border border-[#E5E7EB] p-4 hover:border-[#DC2626]/40 transition"
+          className="flex flex-col justify-between min-w-0 p-3.5 sm:p-4 rounded-2xl bg-white border border-[#E5E7EB] hover:border-[#DC2626]/40 transition text-left"
         >
-          <p className="text-xs text-[#6B7280]">NDR &amp; RTO Alerts</p>
-          <p className="font-mono text-2xl font-bold text-[#DC2626] tabular-nums mt-1.5">
-            {ordersQuery.isLoading ? '—' : alertCount}
+          <div>
+            <p className="text-xs text-[#6B7280] font-medium truncate">NDR &amp; Alerts</p>
+            <p className="font-mono text-2xl sm:text-3xl font-bold text-[#DC2626] tabular-nums mt-1 leading-tight">
+              {ordersQuery.isLoading ? '—' : alertCount}
+            </p>
+          </div>
+          <p className="text-xs text-[#DC2626] mt-2 font-medium truncate">
+            {alertCount > 0 ? 'Needs attention' : 'No alerts'}
           </p>
-          <p className="text-xs text-[#6B7280] mt-1">Needs attention</p>
         </button>
 
         <button
           type="button"
           onClick={() => navigate({ name: 'wallet' })}
-          className="col-span-2 md:col-span-1 text-left rounded-2xl bg-white border border-[#E5E7EB] p-4 hover:border-[#3B82F6]/40 transition"
+          className="col-span-2 lg:col-span-1 flex flex-col justify-between p-3.5 sm:p-4 rounded-2xl bg-white border border-[#E5E7EB] hover:border-[#3B82F6]/40 transition text-left"
         >
-          <p className="text-xs text-[#6B7280]">Wallet Balance</p>
-          <p className="font-mono text-2xl font-bold text-[#111827] tabular-nums mt-1.5 truncate">
-            {formatCurrency(displayBalance)}
-          </p>
-          <p className="text-xs text-[#16A34A] mt-1 font-medium truncate">
-            COD Due: {formatCurrency(pendingPayoutTotal)}
-          </p>
+          <div>
+            <div className="flex items-center justify-between">
+              <p className="text-xs text-[#6B7280] font-medium truncate">Wallet Balance</p>
+              <span className="text-[11px] font-semibold text-[#2563EB] bg-blue-50 px-2 py-0.5 rounded-md shrink-0">
+                Top Up
+              </span>
+            </div>
+            <p className="font-mono text-2xl sm:text-3xl font-bold text-[#111827] tabular-nums mt-1 truncate leading-tight">
+              {formatCurrency(displayBalance)}
+            </p>
+          </div>
+          <div className="mt-2 flex items-center justify-between text-xs text-[#16A34A] font-medium truncate">
+            <span className="truncate">COD Due: {formatCurrency(pendingPayoutTotal)}</span>
+            <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[#9CA3AF]" />
+          </div>
         </button>
       </section>
 
@@ -297,27 +320,29 @@ export const OrdersScreen: React.FC<{ initialFilter?: OrderFilter }> = ({ initia
           <button
             type="button"
             onClick={() => navigate({ name: 'order-tracking' })}
-            className="h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-[#111827] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#F5F6FA] whitespace-nowrap min-w-0"
+            className="h-10 sm:h-11 px-2 sm:px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-[#111827] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#F5F6FA] active:scale-[0.98] transition whitespace-nowrap min-w-0"
           >
             <Navigation className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#3B82F6] shrink-0" />
-            <span className="truncate">Track All</span>
+            <span className="sm:hidden truncate">Track</span>
+            <span className="hidden sm:inline">Track All</span>
           </button>
           <button
             type="button"
             onClick={() => navigate({ name: 'bulk-upload' })}
-            className="h-10 sm:h-11 px-2.5 sm:px-3.5 rounded-xl border border-[#D1D5DB] bg-white text-[#374151] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#F9FAFB] transition whitespace-nowrap shadow-xs min-w-0"
+            className="h-10 sm:h-11 px-2 sm:px-3.5 rounded-xl border border-[#D1D5DB] bg-white text-[#374151] text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[#F9FAFB] active:scale-[0.98] transition whitespace-nowrap shadow-xs min-w-0"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-600 shrink-0" />
-            <span className="hidden sm:inline">Bulk Upload</span>
             <span className="sm:hidden truncate">Bulk</span>
+            <span className="hidden sm:inline">Bulk Upload</span>
           </button>
           <button
             type="button"
             onClick={() => navigate({ name: 'create-shipment' })}
-            className="h-10 sm:h-11 px-2.5 sm:px-4 rounded-xl bg-[#3B82F6] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-[#2563EB] whitespace-nowrap shadow-xs min-w-0"
+            className="h-10 sm:h-11 px-2 sm:px-4 rounded-xl bg-[#3B82F6] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 hover:bg-[#2563EB] active:scale-[0.98] transition whitespace-nowrap shadow-xs min-w-0"
           >
             <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span className="truncate">New Order</span>
+            <span className="sm:hidden truncate">New</span>
+            <span className="hidden sm:inline">New Order</span>
           </button>
         </div>
       </div>
@@ -334,7 +359,7 @@ export const OrdersScreen: React.FC<{ initialFilter?: OrderFilter }> = ({ initia
           />
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-white border border-[#E5E7EB] rounded-xl overflow-x-auto max-w-full min-w-0">
+        <div className="flex items-center gap-1.5 p-1 bg-white border border-[#E5E7EB] rounded-xl overflow-x-auto max-w-full min-w-0 scrollbar-none touch-pan-x">
           {filterButtons.map((btn) => (
             <button
               key={btn.key}
@@ -342,8 +367,8 @@ export const OrdersScreen: React.FC<{ initialFilter?: OrderFilter }> = ({ initia
               onClick={() => setFilter(btn.key)}
               className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${
                 filter === btn.key
-                  ? 'bg-[#3B82F6] text-white'
-                  : 'text-[#6B7280] hover:text-[#111827]'
+                  ? 'bg-[#3B82F6] text-white shadow-xs'
+                  : 'text-[#6B7280] hover:text-[#111827] hover:bg-[#F9FAFB]'
               }`}
             >
               {btn.label}
@@ -420,6 +445,12 @@ export const OperationsScreen: React.FC = () => {
       action: () => navigate({ name: 'order-tracking' }),
     },
     {
+      title: 'Pincode Serviceability & EDD',
+      subtitle: 'Check courier rates, zones & estimated delivery dates',
+      icon: Search,
+      action: () => navigate({ name: 'serviceability' }),
+    },
+    {
       title: 'Courier Assignment',
       subtitle: 'Compare courier rates & ship pending orders',
       icon: Truck,
@@ -436,6 +467,12 @@ export const OperationsScreen: React.FC = () => {
       subtitle: 'Download shipping label and request pickup',
       icon: Tag,
       action: () => navigate({ name: 'label-pickup' }),
+    },
+    {
+      title: 'Label Preferences',
+      subtitle: 'Customize thermal formats, barcodes & printed fields',
+      icon: Printer,
+      action: () => navigate({ name: 'label-preferences' }),
     },
     {
       title: 'Clubbed Bulk Print',

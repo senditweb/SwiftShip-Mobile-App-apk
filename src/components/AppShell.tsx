@@ -47,6 +47,8 @@ const ROUTE_TITLES: Record<AppRoute['name'], string> = {
   warehouses: 'Warehouses',
   channels: 'Channels & Storefronts',
   'bulk-upload': 'Bulk Order Upload',
+  'label-preferences': 'Label Preferences',
+  serviceability: 'Serviceability & EDD',
   debug: 'API Health',
 };
 

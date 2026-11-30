@@ -56,10 +56,12 @@ jobs:
             echo "Applying custom LIVE_WEB_URL: $LIVE_WEB_URL"
             node -e '
               const fs = require("fs");
+              const raw = (process.env.LIVE_WEB_URL || "").trim().replace(/\/+$/, "");
+              const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
               const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
               cfg.server = cfg.server || {};
-              cfg.server.url = process.env.LIVE_WEB_URL;
-              const liveHost = new URL(process.env.LIVE_WEB_URL).hostname;
+              cfg.server.url = normalized;
+              const liveHost = new URL(normalized).hostname;
               const nav = new Set(cfg.server.allowNavigation || []);
               nav.add(liveHost);
               cfg.server.allowNavigation = Array.from(nav);

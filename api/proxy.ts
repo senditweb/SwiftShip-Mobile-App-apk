@@ -15,9 +15,21 @@ async function readRawBody(req: IncomingMessage): Promise<Buffer | undefined> {
   return chunks.length > 0 ? Buffer.concat(chunks) : undefined;
 }
 
+export function resolveUpstreamPath(rawUrl: string): string {
+  const parsed = new URL(rawUrl || '/api', 'http://localhost');
+  const rewrittenPath = parsed.searchParams.get('__proxy_path');
+  if (rewrittenPath !== null) {
+    parsed.searchParams.delete('__proxy_path');
+    const cleanSegment = rewrittenPath.replace(/^\/+/, '');
+    const qs = parsed.searchParams.toString();
+    return `/api/${cleanSegment}${qs ? `?${qs}` : ''}`;
+  }
+  return `${parsed.pathname}${parsed.search}`;
+}
+
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
   try {
-    const rawPath = req.url || '';
+    const rawPath = resolveUpstreamPath(req.url || '');
     if (
       !rawPath.startsWith('/api') ||
       rawPath.startsWith('//') ||

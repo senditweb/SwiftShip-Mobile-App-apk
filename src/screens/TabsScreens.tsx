@@ -21,6 +21,7 @@ import {
   Scale,
   Search,
   Settings,
+  ShieldCheck,
   Store,
   Tag,
   Truck,
@@ -32,7 +33,14 @@ import {
 import { OfflineDraftsBanner } from '../components/OfflineDraftsBanner';
 import { OrderStatusLabel } from '../components/StatusText';
 import { OrderListItem } from '../components/OrderListItem';
-import { useCodReconciliation, useOrders, useWallet } from '../hooks/useOrders';
+import {
+  useBankDetails,
+  useCodReconciliation,
+  useMerchantProfile,
+  useOrders,
+  usePickupLocations,
+  useWallet,
+} from '../hooks/useOrders';
 import { getApiErrorMessage } from '../lib/api';
 import { useAuth } from '../lib/auth-store';
 import {
@@ -48,7 +56,14 @@ import {
 } from '../lib/mappers';
 import { useAppRouter } from '../lib/router';
 import type { OrderFilter } from '../lib/types';
-import { loadSellerBillingTerms, saveSellerBillingTerms } from '../lib/warehouse-store';
+import {
+  loadLocalBank,
+  loadLocalProfile,
+  loadSellerBillingTerms,
+  mergeWarehouses,
+  saveSellerBillingTerms,
+  useWarehouses,
+} from '../lib/warehouse-store';
 
 export const DashboardScreen: React.FC = () => {
   const { navigate } = useAppRouter();
@@ -728,10 +743,18 @@ const ToggleSwitch: React.FC<{
 
 export const AccountScreen: React.FC = () => {
   const { navigate } = useAppRouter();
-  const { name, companyName, role, userId, tenantId, logout } = useAuth();
+  const { name, companyName, role, userId, tenantId, walletBalance, logout } = useAuth();
   const isAdmin = (role ?? '').toUpperCase().includes('ADMIN');
+
+  const profileQuery = useMerchantProfile(userId);
+  const bankQuery = useBankDetails(userId);
+  const pickupQuery = usePickupLocations();
+  const walletQuery = useWallet(userId);
+  const { warehouses: localWarehouses } = useWarehouses();
+
   const [pushPrefs, setPushPrefs] = useState<PushNotificationPrefs>(() => loadPushPrefs(userId));
   const [previewAlert, setPreviewAlert] = useState<string | null>(null);
+  const [alertsExpanded, setAlertsExpanded] = useState(false);
 
   const [billingTerms, setBillingTerms] = useState(() => loadSellerBillingTerms(userId));
   const [billingSavedMsg, setBillingSavedMsg] = useState(false);
@@ -740,6 +763,34 @@ export const AccountScreen: React.FC = () => {
     setPushPrefs(loadPushPrefs(userId));
     setBillingTerms(loadSellerBillingTerms(userId));
   }, [userId]);
+
+  const localProfile = loadLocalProfile(userId);
+  const localBank = loadLocalBank(userId);
+  const warehouses = useMemo(
+    () => mergeWarehouses(pickupQuery.data ?? [], localWarehouses),
+    [pickupQuery.data, localWarehouses]
+  );
+
+  const displayCompany =
+    profileQuery.data?.companyName || localProfile?.companyName || companyName || 'SwiftShip Merchant';
+  const displayName = profileQuery.data?.name || localProfile?.name || name || 'Merchant';
+  const gstin = profileQuery.data?.gstNumber || localProfile?.gstNumber || '';
+  const city = profileQuery.data?.city || localProfile?.city || '';
+  const liveWalletBalance = walletQuery.data?.balance ?? walletBalance;
+
+  const bankAccNum = bankQuery.data?.accountNumber || localBank?.accountNumber || '';
+  const bankIfsc = bankQuery.data?.ifscCode || localBank?.ifscCode || '';
+  const bankName = bankQuery.data?.bankName || localBank?.bankName || '';
+  const bankLinked = Boolean(bankAccNum && bankIfsc);
+  const maskedAcc = bankAccNum ? `••••${bankAccNum.slice(-4)}` : '';
+
+  const defaultWh = warehouses.find((w) => w.isDefault) ?? warehouses[0];
+  const initials = displayCompany
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join('') || 'SS';
 
   const updateBillingTerm = <K extends keyof ReturnType<typeof loadSellerBillingTerms>>(
     key: K,
@@ -830,28 +881,52 @@ export const AccountScreen: React.FC = () => {
     },
   ];
 
-  const rows = [
+  const activeAlertCount = alertChannels.filter((c) => pushPrefs[c.key]).length;
+
+  const businessRows = [
     {
-      label: 'Merchant Profile Details',
-      sub: 'GSTIN, PAN, and registered business address',
+      label: 'Merchant Profile & KYC',
+      sub: [gstin ? `GSTIN ${gstin}` : 'GSTIN not added', city || 'Business address & PAN']
+        .filter(Boolean)
+        .join(' · '),
       icon: UserCheck,
       onClick: () => navigate({ name: 'account-details' }),
     },
     {
       label: 'Bank Account & Remittance',
-      sub: 'COD settlement account and IFSC verification',
+      sub: bankLinked
+        ? [bankName || 'Linked Account', maskedAcc, bankIfsc].filter(Boolean).join(' · ')
+        : 'Add bank account & IFSC for COD settlements',
       icon: Building2,
       onClick: () => navigate({ name: 'account-bank' }),
     },
     {
       label: 'Warehouse Locations',
-      sub: 'Add and manage pickup warehouse addresses',
+      sub:
+        warehouses.length > 0
+          ? `${warehouses.length} pickup hub${warehouses.length > 1 ? 's' : ''}${defaultWh ? ` · Primary: ${defaultWh.name}` : ''}`
+          : 'Add pickup warehouse addresses',
       icon: MapPin,
       onClick: () => navigate({ name: 'warehouses' }),
     },
     {
+      label: 'Shipping Label Preferences',
+      sub: 'Thermal 4×6 / A4 format, barcodes & privacy masking',
+      icon: Tag,
+      onClick: () => navigate({ name: 'label-preferences' }),
+    },
+    {
+      label: 'Sales Channels & Webhooks',
+      sub: 'Shopify, WooCommerce & store order sync',
+      icon: Store,
+      onClick: () => navigate({ name: 'channels' }),
+    },
+  ];
+
+  const securityRows = [
+    {
       label: 'Change Password',
-      sub: 'Update merchant portal credentials',
+      sub: 'Update merchant portal login credentials',
       icon: KeyRound,
       onClick: () => navigate({ name: 'account-password' }),
     },
@@ -869,201 +944,338 @@ export const AccountScreen: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      <h1 className="font-display text-2xl font-bold text-[#111827] tracking-tight">Account</h1>
-
-      <div className="rounded-2xl bg-white border border-[#E5E7EB] p-5">
-        <p className="text-base font-bold text-[#111827]">{companyName || 'SwiftShip Merchant'}</p>
-        <p className="text-sm text-[#6B7280] mt-0.5">
-          {name} · {role}
-        </p>
-        <p className="text-xs font-mono text-[#6B7280] mt-1">
-          User {userId || '—'} · Tenant {tenantId || '—'}
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-[#111827] tracking-tight">Account</h1>
+          <p className="text-xs text-[#6B7280] mt-0.5">
+            Merchant profile, settlements, security &amp; alert preferences
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => navigate({ name: 'account-details' })}
+          className="min-h-[40px] px-3.5 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#111827] hover:bg-[#F5F6FA] transition"
+        >
+          Edit Profile
+        </button>
       </div>
 
-      {isAdmin && (
-        <section className="rounded-2xl bg-white border border-[#E5E7EB] p-5 space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-[#16A34A]/10 flex items-center justify-center text-[#16A34A] shrink-0">
-                <CreditCard className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-[#111827]">Seller Billing &amp; COD Settlement Terms (Admin)</p>
-                <p className="text-xs text-[#6B7280] mt-0.5">
-                  Onboarding credit timeline &amp; postpaid freight/commission deduction rules
-                </p>
-              </div>
-            </div>
-            {billingSavedMsg && (
-              <span className="text-xs font-semibold text-[#16A34A] flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Saved
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-[#111827] mb-1">Billing System</label>
-              <select
-                value={billingTerms.billingType}
-                onChange={(e) => updateBillingTerm('billingType', e.target.value as 'PREPAID' | 'POSTPAID_CREDIT')}
-                className="w-full h-11 rounded-xl border border-[#E5E7EB] bg-[#F5F6FA] px-3 text-xs font-semibold text-[#111827]"
-              >
-                <option value="POSTPAID_CREDIT">Postpaid Credit System</option>
-                <option value="PREPAID">Prepaid Wallet</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#111827] mb-1">Credit Timeline (Days)</label>
-              <select
-                value={billingTerms.creditTimelineDays}
-                onChange={(e) => updateBillingTerm('creditTimelineDays', Number(e.target.value))}
-                className="w-full h-11 rounded-xl border border-[#E5E7EB] bg-[#F5F6FA] px-3 text-xs font-semibold text-[#111827]"
-              >
-                <option value="1">T+1 Day (Express)</option>
-                <option value="2">T+2 Days</option>
-                <option value="7">T+7 Days (Standard)</option>
-                <option value="15">T+15 Days</option>
-                <option value="30">T+30 Days</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-[#111827] mb-1">COD Commission (%)</label>
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                max="10"
-                value={billingTerms.codCommissionPct}
-                onChange={(e) => updateBillingTerm('codCommissionPct', Number(e.target.value) || 0)}
-                className="w-full h-11 rounded-xl border border-[#E5E7EB] bg-[#F5F6FA] px-3 text-xs font-mono font-semibold text-[#111827]"
-              />
-            </div>
-          </div>
-
-          <p className="text-[11px] text-[#6B7280]">
-            {billingTerms.billingType === 'POSTPAID_CREDIT'
-              ? `Postpaid mode active: COD settlements are scheduled after delivery + T+${billingTerms.creditTimelineDays} credit timeline, with freight charges and ${billingTerms.codCommissionPct}% COD commission deducted prior to payout.`
-              : 'Prepaid mode active: Standard remittance without credit deductions.'}
-          </p>
-
-          <div className="pt-2 border-t border-[#E5E7EB] text-[11px] text-[#6B7280] space-y-1">
-            <p className="font-semibold text-[#111827]">Standard TAT Commission Tiers:</p>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono text-[10px]">
-              <div className="bg-[#F5F6FA] p-1.5 rounded-lg border border-[#E5E7EB]">T+1 Day: <span className="text-[#16A34A] font-bold">2.0%</span></div>
-              <div className="bg-[#F5F6FA] p-1.5 rounded-lg border border-[#E5E7EB]">T+2 Days: <span className="text-[#16A34A] font-bold">1.75%</span></div>
-              <div className="bg-[#F5F6FA] p-1.5 rounded-lg border border-[#E5E7EB]">T+7 Days: <span className="text-[#16A34A] font-bold">1.5%</span></div>
-              <div className="bg-[#F5F6FA] p-1.5 rounded-lg border border-[#E5E7EB]">T+15 Days: <span className="text-[#16A34A] font-bold">1.25%</span></div>
-              <div className="bg-[#F5F6FA] p-1.5 rounded-lg border border-[#E5E7EB]">T+30 Days: <span className="text-[#16A34A] font-bold">1.0%</span></div>
-            </div>
-          </div>
-        </section>
-      )}
-
+      {/* Merchant Identity Hero + Quick Readiness Summary */}
       <section className="rounded-2xl bg-white border border-[#E5E7EB] overflow-hidden">
-        <div className="px-4 py-4 flex items-center justify-between gap-3 border-b border-[#E5E7EB]">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#3B82F6]/10 flex items-center justify-center text-[#3B82F6] shrink-0">
-              <Bell className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-[#111827]">Push Notification Settings</p>
-              <p className="text-xs text-[#6B7280] mt-0.5">
-                Order status alerts · Saved on this device
-              </p>
-            </div>
+        <div className="p-5 flex items-center gap-4">
+          <div
+            aria-hidden="true"
+            className="w-14 h-14 rounded-2xl bg-[#111827] text-white font-display text-lg font-bold flex items-center justify-center shrink-0 tracking-tight"
+          >
+            {initials}
           </div>
-          <ToggleSwitch
-            checked={pushPrefs.enabled}
-            label="Enable push notifications"
-            onChange={(next) => updatePushPref('enabled', next)}
-          />
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-lg font-bold text-[#111827] truncate">
+              {displayCompany}
+            </h2>
+            <p className="text-xs text-[#6B7280] mt-0.5 truncate">
+              {displayName} · {role || 'MERCHANT'}
+            </p>
+            <p className="text-[11px] font-mono text-[#6B7280] mt-1 tabular-nums truncate">
+              User {userId || '—'} · Tenant {tenantId || '—'}
+            </p>
+          </div>
         </div>
 
-        <div className="divide-y divide-[#E5E7EB]">
-          {alertChannels.map((channel) => (
-            <div
-              key={channel.key}
-              className="px-4 py-3.5 flex items-center justify-between gap-3"
-            >
-              <div className="min-w-0">
-                <p
-                  className={`text-sm font-medium ${
-                    pushPrefs.enabled ? 'text-[#111827]' : 'text-[#6B7280]'
-                  }`}
-                >
-                  {channel.title}
-                </p>
-                <p className="text-xs text-[#6B7280] mt-0.5">{channel.description}</p>
-              </div>
-              <ToggleSwitch
-                checked={pushPrefs.enabled && pushPrefs[channel.key]}
-                disabled={!pushPrefs.enabled}
-                label={channel.title}
-                onChange={(next) => updatePushPref(channel.key, next)}
-              />
-            </div>
-          ))}
-        </div>
-
-        <div className="px-4 py-3 bg-[#F5F6FA] border-t border-[#E5E7EB] flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-[#6B7280]">
-            {pushPrefs.enabled ? 'Order status alerts active' : 'All order alerts paused'}
-          </span>
+        <div className="grid grid-cols-3 border-t border-[#E5E7EB] divide-x divide-[#E5E7EB] bg-[#F5F6FA]/50">
           <button
             type="button"
-            onClick={triggerTestNotification}
-            className="min-h-[36px] px-3 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#3B82F6] flex items-center gap-1.5 hover:bg-[#3B82F6]/5 transition"
+            onClick={() => navigate({ name: 'wallet' })}
+            className="px-3.5 py-3 text-left hover:bg-[#F5F6FA] transition min-h-[56px]"
           >
-            <BellRing className="w-3.5 h-3.5" />
-            Send Test Alert
+            <p className="text-[11px] text-[#6B7280]">Wallet</p>
+            <p className="font-mono text-sm font-bold text-[#111827] tabular-nums truncate mt-0.5">
+              {formatCurrency(liveWalletBalance)}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate({ name: 'warehouses' })}
+            className="px-3.5 py-3 text-left hover:bg-[#F5F6FA] transition min-h-[56px]"
+          >
+            <p className="text-[11px] text-[#6B7280]">Warehouses</p>
+            <p className="font-mono text-sm font-bold text-[#111827] tabular-nums truncate mt-0.5">
+              {warehouses.length} {warehouses.length === 1 ? 'Hub' : 'Hubs'}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate({ name: 'account-bank' })}
+            className="px-3.5 py-3 text-left hover:bg-[#F5F6FA] transition min-h-[56px]"
+          >
+            <p className="text-[11px] text-[#6B7280]">COD Bank</p>
+            <p
+              className={`text-sm font-semibold truncate mt-0.5 ${
+                bankLinked ? 'text-[#16A34A]' : 'text-[#D97706]'
+              }`}
+            >
+              {bankLinked ? maskedAcc || 'Verified' : 'Setup Needed'}
+            </p>
           </button>
         </div>
-
-        {previewAlert && (
-          <div className="px-4 py-3 bg-[#16A34A]/10 border-t border-[#16A34A]/20 flex items-center gap-2 text-xs font-medium text-[#16A34A]">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{previewAlert}</span>
-          </div>
-        )}
       </section>
 
-      <div className="rounded-2xl bg-white border border-[#E5E7EB] divide-y divide-[#E5E7EB] overflow-hidden">
-        {rows.map((row) => {
-          const Icon = row.icon;
-          return (
-            <button
-              key={row.label}
-              type="button"
-              onClick={row.onClick}
-              className="w-full text-left px-4 py-3.5 min-h-[64px] flex items-center justify-between gap-3 hover:bg-[#F5F6FA]/70 transition"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-[#F5F6FA] flex items-center justify-center text-[#3B82F6] shrink-0">
-                  <Icon className="w-4 h-4" />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* Left Column: Business, Logistics & Security */}
+        <div className="lg:col-span-7 space-y-5">
+          <section className="space-y-2">
+            <h3 className="text-xs font-semibold text-[#6B7280] px-1">
+              Business &amp; Dispatch Settings
+            </h3>
+            <div className="rounded-2xl bg-white border border-[#E5E7EB] divide-y divide-[#E5E7EB] overflow-hidden">
+              {businessRows.map((row) => {
+                const Icon = row.icon;
+                return (
+                  <button
+                    key={row.label}
+                    type="button"
+                    onClick={row.onClick}
+                    className="w-full text-left px-4 py-3.5 min-h-[64px] flex items-center justify-between gap-3 hover:bg-[#F5F6FA]/70 transition"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#F5F6FA] flex items-center justify-center text-[#3B82F6] shrink-0">
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#111827]">{row.label}</p>
+                        <p className="text-xs text-[#6B7280] truncate mt-0.5">{row.sub}</p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#6B7280] shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="text-xs font-semibold text-[#6B7280] px-1">Security &amp; Access</h3>
+            <div className="rounded-2xl bg-white border border-[#E5E7EB] divide-y divide-[#E5E7EB] overflow-hidden">
+              {securityRows.map((row) => {
+                const Icon = row.icon;
+                return (
+                  <button
+                    key={row.label}
+                    type="button"
+                    onClick={row.onClick}
+                    className="w-full text-left px-4 py-3.5 min-h-[64px] flex items-center justify-between gap-3 hover:bg-[#F5F6FA]/70 transition"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-[#F5F6FA] flex items-center justify-center text-[#3B82F6] shrink-0">
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#111827]">{row.label}</p>
+                        <p className="text-xs text-[#6B7280] truncate mt-0.5">{row.sub}</p>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-[#6B7280] shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {isAdmin && (
+            <section className="rounded-2xl bg-white border border-[#E5E7EB] p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#16A34A]/10 flex items-center justify-center text-[#16A34A] shrink-0">
+                    <CreditCard className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#111827]">
+                      Seller Billing &amp; COD Settlement Terms (Admin)
+                    </p>
+                    <p className="text-xs text-[#6B7280] mt-0.5">
+                      Credit cycle &amp; postpaid commission deduction rules
+                    </p>
+                  </div>
                 </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-[#111827]">{row.label}</p>
-                  <p className="text-xs text-[#6B7280] truncate mt-0.5">{row.sub}</p>
+                {billingSavedMsg && (
+                  <span className="text-xs font-semibold text-[#16A34A] flex items-center gap-1 shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Saved
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-[#111827] mb-1">
+                    Billing System
+                  </label>
+                  <select
+                    value={billingTerms.billingType}
+                    onChange={(e) =>
+                      updateBillingTerm(
+                        'billingType',
+                        e.target.value as 'PREPAID' | 'POSTPAID_CREDIT'
+                      )
+                    }
+                    className="w-full h-11 rounded-xl border border-[#E5E7EB] bg-[#F5F6FA] px-3 text-xs font-semibold text-[#111827]"
+                  >
+                    <option value="POSTPAID_CREDIT">Postpaid Credit System</option>
+                    <option value="PREPAID">Prepaid Wallet</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#111827] mb-1">
+                    Credit Timeline
+                  </label>
+                  <select
+                    value={billingTerms.creditTimelineDays}
+                    onChange={(e) =>
+                      updateBillingTerm('creditTimelineDays', Number(e.target.value))
+                    }
+                    className="w-full h-11 rounded-xl border border-[#E5E7EB] bg-[#F5F6FA] px-3 text-xs font-semibold text-[#111827]"
+                  >
+                    <option value="1">T+1 Day (Express)</option>
+                    <option value="2">T+2 Days</option>
+                    <option value="7">T+7 Days (Standard)</option>
+                    <option value="15">T+15 Days</option>
+                    <option value="30">T+30 Days</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#111827] mb-1">
+                    COD Commission (%)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0"
+                    max="10"
+                    value={billingTerms.codCommissionPct}
+                    onChange={(e) =>
+                      updateBillingTerm('codCommissionPct', Number(e.target.value) || 0)
+                    }
+                    className="w-full h-11 rounded-xl border border-[#E5E7EB] bg-[#F5F6FA] px-3 text-xs font-mono font-semibold text-[#111827] tabular-nums"
+                  />
                 </div>
               </div>
-              <ChevronRight className="w-4 h-4 text-[#6B7280] shrink-0" />
-            </button>
-          );
-        })}
-      </div>
 
-      <button
-        type="button"
-        onClick={logout}
-        className="w-full h-12 rounded-xl border border-[#DC2626]/30 bg-white text-[#DC2626] font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#DC2626]/5 transition"
-      >
-        <LogOut className="w-4 h-4" />
-        Sign Out
-      </button>
+              <p className="text-xs text-[#6B7280] leading-relaxed">
+                {billingTerms.billingType === 'POSTPAID_CREDIT'
+                  ? `Postpaid active · T+${billingTerms.creditTimelineDays} settlement cycle · ${billingTerms.codCommissionPct}% COD commission deducted before payout.`
+                  : 'Prepaid wallet mode active · Standard remittance without credit deductions.'}
+              </p>
+
+              <p className="pt-2 border-t border-[#E5E7EB] text-[11px] font-mono text-[#6B7280] tabular-nums">
+                Tiers: T+1 2.0% · T+2 1.75% · T+7 1.5% · T+15 1.25% · T+30 1.0%
+              </p>
+            </section>
+          )}
+        </div>
+
+        {/* Right Column: Notifications & Session */}
+        <div className="lg:col-span-5 space-y-5">
+          <section className="space-y-2">
+            <h3 className="text-xs font-semibold text-[#6B7280] px-1">Alerts &amp; Session</h3>
+
+            <div className="rounded-2xl bg-white border border-[#E5E7EB] overflow-hidden">
+              <div className="px-4 py-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-[#3B82F6]/10 flex items-center justify-center text-[#3B82F6] shrink-0">
+                    <Bell className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#111827]">Order Status Alerts</p>
+                    <p className="text-xs text-[#6B7280] mt-0.5 tabular-nums">
+                      {pushPrefs.enabled
+                        ? `${activeAlertCount} of ${alertChannels.length} alerts active`
+                        : 'Alerts paused on this device'}
+                    </p>
+                  </div>
+                </div>
+                <ToggleSwitch
+                  checked={pushPrefs.enabled}
+                  label="Enable order status alerts"
+                  onChange={(next) => updatePushPref('enabled', next)}
+                />
+              </div>
+
+              <div className="px-4 py-2.5 bg-[#F5F6FA]/70 border-t border-[#E5E7EB] flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setAlertsExpanded((prev) => !prev)}
+                  className="min-h-[36px] text-xs font-semibold text-[#111827] hover:text-[#3B82F6] transition"
+                >
+                  {alertsExpanded ? 'Hide alert channels' : 'Customize alert channels'}
+                </button>
+                <button
+                  type="button"
+                  onClick={triggerTestNotification}
+                  className="min-h-[36px] px-3 rounded-xl border border-[#E5E7EB] bg-white text-xs font-semibold text-[#3B82F6] flex items-center gap-1.5 hover:bg-[#3B82F6]/5 transition"
+                >
+                  <BellRing className="w-3.5 h-3.5" />
+                  Test Alert
+                </button>
+              </div>
+
+              {alertsExpanded && (
+                <div className="divide-y divide-[#E5E7EB] border-t border-[#E5E7EB]">
+                  {alertChannels.map((channel) => (
+                    <div
+                      key={channel.key}
+                      className="px-4 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p
+                          className={`text-xs font-semibold ${
+                            pushPrefs.enabled ? 'text-[#111827]' : 'text-[#6B7280]'
+                          }`}
+                        >
+                          {channel.title}
+                        </p>
+                        <p className="text-[11px] text-[#6B7280] mt-0.5">{channel.description}</p>
+                      </div>
+                      <ToggleSwitch
+                        checked={pushPrefs.enabled && pushPrefs[channel.key]}
+                        disabled={!pushPrefs.enabled}
+                        label={channel.title}
+                        onChange={(next) => updatePushPref(channel.key, next)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {previewAlert && (
+                <div className="px-4 py-3 bg-[#16A34A]/10 border-t border-[#16A34A]/20 flex items-center gap-2 text-xs font-medium text-[#16A34A]">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{previewAlert}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl bg-white border border-[#E5E7EB] p-4 space-y-3">
+              <div className="flex items-center gap-3 text-xs text-[#6B7280]">
+                <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0" />
+                <span className="truncate">
+                  Signed in as <strong className="text-[#111827]">{displayName}</strong>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={logout}
+                className="w-full h-12 rounded-xl border border-[#DC2626]/30 bg-white text-[#DC2626] font-semibold text-sm flex items-center justify-center gap-2 hover:bg-[#DC2626]/5 active:scale-[0.99] transition"
+              >
+                <LogOut className="w-4 h-4" />
+                Sign Out
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
     </div>
   );
 };

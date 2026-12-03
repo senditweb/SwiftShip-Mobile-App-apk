@@ -4,8 +4,10 @@
   "webDir": "dist",
   "server": {
     "androidScheme": "https",
+    "url": "https://m.sendit.co.in",
     "allowNavigation": [
       "app.swiftship.sendit.co.in",
+      "m.sendit.co.in",
       "*.sendit.co.in",
       "*.razorpay.com"
     ]

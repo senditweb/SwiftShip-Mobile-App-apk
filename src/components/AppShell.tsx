@@ -62,8 +62,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     <div className="min-h-screen bg-[#F5F6FA] flex flex-col lg:flex-row overflow-x-hidden">
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white border-r border-[#E5E7EB] print:hidden">
         <div className="h-16 px-6 flex items-center gap-2.5 border-b border-[#E5E7EB]">
-          <div className="w-8 h-8 rounded-lg bg-[#3B82F6] flex items-center justify-center text-white">
-            <Package className="w-4 h-4" />
+          <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center overflow-hidden shadow-sm border border-slate-100">
+            <img src="/assets/aistudio/image_0c242d43.png" alt="SwiftShip" className="w-full h-full object-cover" />
           </div>
           <span className="font-display text-lg font-bold tracking-tight text-[#111827]">
             SwiftShip
@@ -106,8 +106,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 <ArrowLeft className="w-5 h-5" />
               </button>
             ) : (
-              <div className="w-8 h-8 rounded-lg bg-[#3B82F6] flex items-center justify-center text-white">
-                <Package className="w-4 h-4" />
+              <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center overflow-hidden shadow-sm border border-slate-100">
+                <img src="/assets/aistudio/image_0c242d43.png" alt="SwiftShip" className="w-full h-full object-cover" />
               </div>
             )}
           </div>

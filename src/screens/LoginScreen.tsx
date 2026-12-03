@@ -222,8 +222,8 @@ export const LoginScreen: React.FC = () => {
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center mt-2 mb-8">
           <div className="flex items-center gap-2 mb-1">
-            <div className="w-9 h-9 rounded-xl bg-[#0F172A] flex items-center justify-center text-white shadow-sm">
-              <Package className="w-5 h-5 text-white" />
+            <div className="w-10 h-10 rounded-2xl bg-white flex items-center justify-center overflow-hidden shadow-sm border border-slate-100">
+              <img src="/assets/aistudio/image_0c242d43.png" alt="SwiftShip" className="w-full h-full object-cover" />
             </div>
             <span className="font-display text-2xl font-black tracking-tight text-[#0F172A]">
               SwiftShip
